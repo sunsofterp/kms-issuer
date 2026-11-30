@@ -272,16 +272,21 @@ its pull request. Go names each by its SHA-256, so the same input never lands tw
 written to `testdata/fuzz` directly; commit it there with the fix.
 
 The `Fuzz` workflow fuzzes each target for 10 minutes every night, starting from the committed inputs and the
-corpus the last passing night saved. When every target passes, the inputs it found that aren't committed are
-added, by a job that can write nothing else, to one open pull request (a new one if none is open), with a
-comment counting them per target. Falling counts mean the fuzzer is finding little that is new. GitHub runs no
-checks on a pull request a workflow opened or pushed to; close and reopen it to run CI.
+corpus the last passing night saved. Each target's new inputs (those that aren't committed) are first replayed
+as tests. When every target passes, a separate job adds them to one open pull request (a new one if none is
+open) and comments the night's count per target, zero included; counts that stay near zero mean the fuzzer is
+finding little that is new. That job's token could write anywhere in the repository; its script stages only
+new files at input paths and stops on anything else. The first count on a new pull request covers the whole
+saved corpus, not one night's. GitHub runs no checks on a pull request a workflow opened or pushed to; close
+and reopen it to run CI. An input deleted from that pull request, or in one closed without merging, is
+proposed again by the next passing night while the saved corpus still holds it.
 
 ### A nightly failure is private
 
 What this protects is released versions. Only the latest release is supported (SECURITY.md), and a release
 never contains a known nightly failure (CONTRIBUTING, "Releasing"). The nightly fuzzes `main`, so a failure
-there may mean the latest release has the same bug; the input is withheld until the fix is released.
+there may mean the latest release has the same bug; the input is withheld until the fix is merged and
+released together.
 
 Not every failure is a vulnerability. Sealing every failure is a precaution in case one is. Once it is
 decrypted, decide whether it can be exploited in a released version. If it can, fix it privately and release
