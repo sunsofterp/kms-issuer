@@ -190,6 +190,11 @@ func checkAcceptedShape(t *testing.T, cert *x509.Certificate) {
 	case !cert.PermittedDNSDomainsCritical || len(cert.PermittedDNSDomains) == 0 || len(cert.PermittedURIDomains) == 0 || len(cert.PermittedEmailAddresses) == 0:
 		t.Fatal("accepted: names not fully constrained")
 	}
+	for _, e := range cert.Extensions {
+		if e.Id.String() == "2.5.29.17" {
+			t.Fatal("accepted: subject alternative names")
+		}
+	}
 }
 
 // checkAcceptedIPs fails t unless cert permits no IP range and excludes them all.
@@ -340,14 +345,15 @@ func intermediateSeeds() []fuzzIntermediate {
 		func(p *fuzzIntermediate) { p.key = keyOther },
 		func(p *fuzzIntermediate) { p.key = keyImpostor },
 		func(p *fuzzIntermediate) { p.key = keyOtherRoot },
+		// A name outside the allowed domain but inside the root's: the
+		// intermediate itself would verify as a server certificate for it.
+		func(p *fuzzIntermediate) { p.dnsName = "www." + vtOther },
 		// Good too.
 		func(p *fuzzIntermediate) {
 			p.dnsConstraints, p.uriConstraints, p.emailConstraints = vtSubDomain, "."+vtSubDomain, vtDomain
 			p.keyUsage |= uint16(x509.KeyUsageDigitalSignature)
 		},
-		func(p *fuzzIntermediate) {
-			p.keyUsage, p.dnsName, p.hours = uint16(x509.KeyUsageCertSign), "www."+vtOther, 30*24
-		},
+		func(p *fuzzIntermediate) { p.keyUsage, p.hours = uint16(x509.KeyUsageCertSign), 30*24 },
 	} {
 		p := good
 		change(&p)

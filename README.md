@@ -57,7 +57,7 @@ extensions:
   nothing.
 - **Only under a verified intermediate.** At signing time, the issuer's intermediate must be for its KMS
   key, issued and signed by the pinned root (full path validation), named (not empty, not the root's
-  name), path length 0, critically
+  name), with no subject alternative name, path length 0, critically
   name-constrained inside the operator's domains and covering the issuer's, and valid now. A KMSIssuer
   cannot change the root: it is the controller's.
 
@@ -257,22 +257,54 @@ tests and the controller tests against a local API server (envtest); `make vulnc
 for known vulnerabilities.
 
 The signing policy (`pkg/policy`) and intermediate validation (`pkg/kmsca`) have Go fuzz targets. `make test`
-runs their seed inputs as fixed cases: one accepted input, then one per rule that breaks only that rule. The
-`Fuzz` workflow fuzzes each target for 10 minutes every night, starting from the corpus the last run saved. A
-failure opens a pull request committing the failing input under `<package>/testdata/fuzz/<target>/`, where
-every `go test` runs it, so the case stays checked once fixed: push the fix to that pull request's branch
-(GitHub runs no checks on a pull request a workflow opened until something is pushed to it). To fuzz one
-target locally:
+runs their seed inputs as fixed cases: accepted inputs, and one per rule that breaks only that rule. The
+`Fuzz` workflow fuzzes each target for 10 minutes every night, starting from the corpus the last run saved. To
+fuzz one target locally:
 
 ```sh
 go test -run='^$' -fuzz='^FuzzTemplateNames$' -fuzztime=5m ./pkg/policy
 ```
 
-A failing input is written to `<package>/testdata/fuzz/<target>/`; commit it there to keep it as a case.
+A failing input is written to `<package>/testdata/fuzz/<target>/`, where every `go test` runs it as a case;
+commit it there with the fix.
+
+### A nightly failure is private
+
+This repository, its logs and its artifacts are public, and a fuzz failure is a recipe for getting something
+past the signing policy. So the nightly never prints Go's output. When a target fails, its log says only which
+one, and the output and failing input are encrypted (`hack/fuzzseal`) to an RSA 4096 KMS key and uploaded as
+the artifact `fuzz-failure-<target>`. The nightly needs only the key's public half, `.github/fuzz-key.pem`, and
+has no AWS access; only someone allowed `kms:Decrypt` on the key can read the artifact:
+
+```sh
+gh run download <run ID> --repo sunsofterp/kms-issuer --name fuzz-failure-<target>
+go run ./hack/fuzzseal open -in fuzz.sealed -out fuzz.tar.gz && tar -xzf fuzz.tar.gz
+```
+
+That gives `fuzz-failure/fuzz.log` and `fuzz-failure/pkg/<package>/testdata/fuzz/<target>/<input>`. Fix the bug
+and add the input as a case in a private fork of a
+[draft security advisory](https://github.com/sunsofterp/kms-issuer/security/advisories/new), and publish both
+together.
+
+The key is `arn:aws:kms:us-east-1:169494030102:key/be621f52-cc46-4501-848c-94af6bd5a152`
+(`alias/kms-issuer-fuzz`), made by hand, with the key policy `.github/fuzz-key-policy.json`: the account
+administers the key, and only the user `michaelj` can decrypt:
+
+```sh
+aws kms create-key --region us-east-1 --key-spec RSA_4096 --key-usage ENCRYPT_DECRYPT \
+  --policy file://.github/fuzz-key-policy.json --tags TagKey=purpose,TagValue=kms-issuer-fuzz \
+  --description "kms-issuer fuzz nightly: failing inputs are encrypted to this key's public key (sunsofterp/kms-issuer .github/fuzz-key.pem)"
+aws kms create-alias --region us-east-1 --alias-name alias/kms-issuer-fuzz --target-key-id <key ID>
+aws kms get-public-key --region us-east-1 --key-id alias/kms-issuer-fuzz --query PublicKey --output text  # PEM body of .github/fuzz-key.pem
+```
+
+To replace it, make a new key the same way, commit its public key, and change `defaultKey` in
+`hack/fuzzseal/main.go`; artifacts from before need the old key.
 
 GitHub disables scheduled workflows in a public repository after 60 days without activity, and a stopped
-nightly fails nothing. `gh workflow list --all` shows its state; `gh workflow enable fuzz.yml` turns it back
-on.
+nightly fails nothing. `gh workflow list --all --repo sunsofterp/kms-issuer` shows its state;
+`gh workflow enable fuzz.yml --repo sunsofterp/kms-issuer` turns it back on. (In a clone with an `upstream`
+remote, `gh` without `--repo` may answer for the upstream repository.)
 
 ## Security
 

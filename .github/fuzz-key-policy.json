@@ -1,0 +1,24 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AccountAdministersButCannotDecrypt",
+      "Effect": "Allow",
+      "Principal": {"AWS": "arn:aws:iam::169494030102:root"},
+      "Action": [
+        "kms:Create*", "kms:Describe*", "kms:Enable*", "kms:List*", "kms:Put*",
+        "kms:Update*", "kms:Revoke*", "kms:Disable*", "kms:Get*", "kms:Delete*",
+        "kms:TagResource", "kms:UntagResource",
+        "kms:ScheduleKeyDeletion", "kms:CancelKeyDeletion"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "OnlyMichaelDecrypts",
+      "Effect": "Allow",
+      "Principal": {"AWS": "arn:aws:iam::169494030102:user/michaelj"},
+      "Action": ["kms:Decrypt", "kms:DescribeKey", "kms:GetPublicKey"],
+      "Resource": "*"
+    }
+  ]
+}

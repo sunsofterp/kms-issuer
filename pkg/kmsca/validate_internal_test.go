@@ -93,6 +93,7 @@ func TestValidateIntermediateRefusals(t *testing.T) {
 		wantIPs            = "IP addresses are not all excluded"
 		wantOutsideAllowed = "outside the allowed domains"
 		wantRootName       = "the intermediate's name is the root's"
+		wantSAN            = "the intermediate has subject alternative names"
 	)
 	rootKey, issuingKey, otherKey := vtKey(t), vtKey(t), vtKey(t)
 	root := vtRoot(t, rootKey, vtRootName, vtDomain)
@@ -132,6 +133,17 @@ func TestValidateIntermediateRefusals(t *testing.T) {
 			expect(nil), wantRootName},
 		{"no name", vtIntermediate(t, root, rootKey, issuingKey.Public(), func(c *x509.Certificate) { c.Subject = pkix.Name{} }),
 			expect(nil), "the intermediate has no name"},
+		{"a DNS name, even inside the allowed domains", vtIntermediate(t, root, rootKey, issuingKey.Public(), func(c *x509.Certificate) {
+			c.DNSNames = []string{"www." + vtDomain}
+		}), expect(nil), wantSAN},
+		{"an email address", vtIntermediate(t, root, rootKey, issuingKey.Public(), func(c *x509.Certificate) {
+			c.EmailAddresses = []string{"ca@" + vtDomain}
+		}), expect(nil), wantSAN},
+		{"a name Go does not parse (otherName)", vtIntermediate(t, root, rootKey, issuingKey.Public(), func(c *x509.Certificate) {
+			// GeneralNames { otherName [0] { type-id 1.2.3.4, value [0] { NULL } } }
+			san := []byte{0x30, 0x0c, 0xa0, 0x0a, 0x06, 0x03, 0x2a, 0x03, 0x04, 0xa0, 0x03, 0x05, 0x01, 0x00}
+			c.ExtraExtensions = []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 17}, Value: san}}
+		}), expect(nil), wantSAN},
 		{"not a CA", vtIntermediate(t, root, rootKey, issuingKey.Public(), func(c *x509.Certificate) {
 			c.IsCA, c.MaxPathLen, c.MaxPathLenZero = false, -1, false
 		}), expect(nil), "not a CA certificate"},
@@ -215,9 +227,6 @@ func TestValidateIntermediateVerifyOnly(t *testing.T) {
 	}{
 		{"an unknown critical extension", root, vtIntermediate(t, root, rootKey, issuingKey.Public(), func(c *x509.Certificate) {
 			c.ExtraExtensions = []pkix.Extension{critical}
-		}), vtNow.Add(time.Hour)},
-		{"a DNS name outside the root's constraints", root, vtIntermediate(t, root, rootKey, issuingKey.Public(), func(c *x509.Certificate) {
-			c.DNSNames = []string{"www." + vtOther}
 		}), vtNow.Add(time.Hour)},
 		{"a root for client auth only", clientAuthRoot, vtIntermediate(t, clientAuthRoot, rootKey, issuingKey.Public(), nil), vtNow.Add(time.Hour)},
 		{"a root with an unknown critical extension", criticalRoot, vtIntermediate(t, criticalRoot, rootKey, issuingKey.Public(), nil), vtNow.Add(time.Hour)},

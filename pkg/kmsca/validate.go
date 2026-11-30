@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -144,7 +146,8 @@ type ExpectedIntermediate struct {
 // a CA with path length 0, cert-sign key usage, the server-auth extended key usage
 // and no other, critical name constraints with every DNS, URI and email domain
 // inside both the allowed domains and the root's, every IP address excluded, a
-// non-empty name different from the root's, valid now, and no longer-lived than the maximum.
+// non-empty name different from the root's, no subject alternative name, valid
+// now, and no longer-lived than the maximum.
 func ValidateIntermediate(cert *x509.Certificate, expected *ExpectedIntermediate) (*x509.Certificate, error) {
 	root, err := issuingRoot(cert, expected)
 	if err != nil {
@@ -210,20 +213,35 @@ func issuingRoot(cert *x509.Certificate, expected *ExpectedIntermediate) (*x509.
 	return root, nil
 }
 
-// checkIntermediateShape requires a CA with path length 0, a non-empty name
-// different from the root's, cert-sign key usage (CRL sign and digital signature also allowed),
-// exactly the server-auth extended key usage, and a validity no longer than
-// maxDuration (0 or more than MaxIntermediateDuration: MaxIntermediateDuration).
-func checkIntermediateShape(cert, root *x509.Certificate, maxDuration time.Duration) error {
-	if maxDuration <= 0 || maxDuration > MaxIntermediateDuration {
-		maxDuration = MaxIntermediateDuration
-	}
+// checkIntermediateNames requires a non-empty name different from the root's,
+// and no subject alternative name.
+func checkIntermediateNames(cert, root *x509.Certificate) error {
 	switch {
 	case len(cert.Subject.Names) == 0:
 		// RFC 5280 requires a CA's subject (each leaf's issuer) to be non-empty.
 		return errors.New("the intermediate has no name")
 	case bytes.Equal(cert.RawSubject, root.RawSubject) || cert.Subject.CommonName == root.Subject.CommonName:
 		return errors.New("the intermediate's name is the root's")
+	case hasExtension(cert, oidSubjectAltName):
+		// It would be a server certificate for those names, held only to the
+		// root's constraints, not the allowed domains. kms-ca never adds one.
+		return errors.New("the intermediate has subject alternative names")
+	}
+	return nil
+}
+
+// checkIntermediateShape requires checkIntermediateNames, a CA with path length
+// 0, cert-sign key usage (CRL sign and digital signature also allowed),
+// exactly the server-auth extended key usage, and a validity no longer than
+// maxDuration (0 or more than MaxIntermediateDuration: MaxIntermediateDuration).
+func checkIntermediateShape(cert, root *x509.Certificate, maxDuration time.Duration) error {
+	if maxDuration <= 0 || maxDuration > MaxIntermediateDuration {
+		maxDuration = MaxIntermediateDuration
+	}
+	if err := checkIntermediateNames(cert, root); err != nil {
+		return err
+	}
+	switch {
 	case !cert.BasicConstraintsValid || !cert.IsCA:
 		return errors.New("not a CA certificate")
 	case !cert.MaxPathLenZero || cert.MaxPathLen != 0:
@@ -238,6 +256,15 @@ func checkIntermediateShape(cert, root *x509.Certificate, maxDuration time.Durat
 		return fmt.Errorf("valid for %s, longer than the %s an intermediate may be", cert.NotAfter.Sub(cert.NotBefore), maxDuration)
 	}
 	return nil
+}
+
+// oidSubjectAltName is the subject alternative name extension (RFC 5280, 4.2.1.6).
+var oidSubjectAltName = asn1.ObjectIdentifier{2, 5, 29, 17}
+
+// hasExtension reports whether cert carries the extension id, whatever its
+// content (names Go does not parse, such as otherName, included).
+func hasExtension(cert *x509.Certificate, id asn1.ObjectIdentifier) bool {
+	return slices.ContainsFunc(cert.Extensions, func(e pkix.Extension) bool { return e.Id.Equal(id) })
 }
 
 // checkConstraintsWithin requires every DNS, URI and email constraint domain of
