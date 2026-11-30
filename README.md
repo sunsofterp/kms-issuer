@@ -291,7 +291,7 @@ released together.
 Not every failure is a vulnerability. Sealing every failure is a precaution in case one is. Once it is
 decrypted, decide whether it can be exploited in a released version. If it can, fix it privately and release
 the fix as below. If it can't, fix it like any other bug, in an ordinary pull request that also commits the
-failing input under `testdata/fuzz`.
+failing input under `testdata/fuzz` and the fix record (below).
 
 It does not make the fuzz corpus private. Every saved input is public: in the corpus cache, in the
 `new-inputs-<target>` artifacts, and in the inputs pull request. A change on `main` that makes a saved input
@@ -319,12 +319,17 @@ gh run download <run ID> --repo sunsofterp/kms-issuer --name fuzz-failure-<targe
 go run ./hack/fuzzseal open -in "$d/fuzz.sealed" -out "$d/fuzz.tar.gz" && tar -xzf "$d/fuzz.tar.gz" -C "$d"
 ```
 
-That gives `fuzz-failure/fuzz.log`, the failing input under `fuzz-failure/failing/pkg/...` and the night's new
-inputs under `fuzz-failure/new-inputs/pkg/...`, each at its repository path. A sealed file is encrypted, not
+That gives `fuzz-failure/fuzz.log`, the failing input under `fuzz-failure/failing/pkg/...`, the night's new
+inputs under `fuzz-failure/new-inputs/pkg/...`, each at its repository path, and the fix record under
+`fuzz-failure/fix-record/.github/fuzz-fixes/<run>-<target>`. Commit the failing input and the fix record, at
+those paths, with the fix: the record holds a random secret per failing input, and the nightly published only
+a hash of that secret and the input (its commitment). The Release workflow refuses to release while the latest
+nightly is red unless the commit carries a record that reproduces every commitment (CONTRIBUTING,
+"Releasing"); without the decrypted bundle, nobody can write one. A sealed file is encrypted, not
 signed: anyone can seal a file to the public key. That it came from the nightly rests on downloading it from
 that run.
 
-For a vulnerability: fix the bug and commit the inputs in a private fork of a
+For a vulnerability: fix the bug and commit the inputs and the fix record in a private fork of a
 [draft security advisory](https://github.com/sunsofterp/kms-issuer/security/advisories/new). GitHub runs no
 CI in an advisory's private fork, so run `make test`, `make vulncheck` and golangci-lint locally
 (CONTRIBUTING) first. Then, together: merge the fix to `main`, run the Release workflow for that commit at once

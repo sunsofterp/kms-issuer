@@ -154,18 +154,44 @@ jobs:
       # the committed ones: it is the file git doesn't know. It, the log and the
       # night's new inputs go into one archive, encrypted with no AWS access:
       # only the public key is needed.
+      #
+      # For each failing input, a commitment is published: the SHA-256 of a
+      # random secret, a newline, and the input. It says nothing about the
+      # input. The secret goes into the archive, in a fix record ready to commit
+      # at .github/fuzz-fixes/<run>-<target> ("<path> <secret>" per input). The
+      # fix commits the input and that record, and the Release gate checks that
+      # they reproduce every commitment of a failing latest nightly
+      # (CONTRIBUTING, "Releasing").
       - name: Encrypt the output and failing input
         id: seal
         if: failure()
         run: |
+          set -euo pipefail
           out="${RUNNER_TEMP}/fuzz-failure"
-          mkdir -p "${out}/failing" "${out}/new-inputs"
+          record="${out}/fix-record/.github/fuzz-fixes/${GITHUB_RUN_ID}-${TARGET}"
+          mkdir -p "${out}/failing" "${out}/new-inputs" "$(dirname "${record}")"
           cp "${RUNNER_TEMP}/fuzz.log" "${out}/"
-          git ls-files -z --others --exclude-standard -- pkg | xargs -0 --no-run-if-empty cp --parents -t "${out}/failing"
+          : > "${RUNNER_TEMP}/commitments"
+          while IFS= read -r -d '' f; do
+            cp --parents "${f}" "${out}/failing/"
+            secret="$(openssl rand -hex 32)"
+            { printf '%s\n' "${secret}"; cat "${f}"; } | sha256sum | cut -d ' ' -f 1 >> "${RUNNER_TEMP}/commitments"
+            printf '%s %s\n' "${f}" "${secret}" >> "${record}"
+          done < <(git ls-files -z --others --exclude-standard -- pkg)
           if [ -d "${RUNNER_TEMP}/new-inputs" ]; then cp -r "${RUNNER_TEMP}/new-inputs/." "${out}/new-inputs/"; fi
           tar -czf "${RUNNER_TEMP}/fuzz.tar.gz" -C "${RUNNER_TEMP}" fuzz-failure
           go run ./hack/fuzzseal seal -in "${RUNNER_TEMP}/fuzz.tar.gz" -out "${RUNNER_TEMP}/fuzz.sealed"
           rm -r "${RUNNER_TEMP}/fuzz.tar.gz" "${out}"
+          echo "${TARGET}: $(wc -l < "${RUNNER_TEMP}/commitments") failing inputs committed to" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      # Public: hashes that reveal nothing until the fix reveals the secrets.
+      - name: Upload the commitments
+        if: failure() && steps.seal.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-failure-commitments-${{ matrix.target }}
+          path: ${{ runner.temp }}/commitments
+          if-no-files-found: error
 
       - name: Upload the encrypted output
         if: failure() && steps.seal.outcome == 'success'

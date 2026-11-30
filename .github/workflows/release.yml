@@ -40,6 +40,9 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # the latest nightly's jobs and commitments
     outputs:
       sha: ${{ steps.check.outputs.sha }}
     steps:
@@ -84,6 +87,59 @@ jobs:
           fi
           echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
           echo "Releasing ${VERSION} at ${sha}" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      # Never a release with a known nightly failure, and no waiting for a
+      # nightly. If the latest nightly on the default branch failed a target, the
+      # commit must carry the fix's evidence: for that run and target, a record
+      # .github/fuzz-fixes/<run>-<target> whose "<path> <secret>" lines, with the
+      # files at those paths, reproduce every commitment the nightly published
+      # (fuzz.yml). The gate below then replays those inputs as tests.
+      - name: Check the latest nightly is passed or fixed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.check.outputs.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          latest="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow fuzz.yml --branch "${DEFAULT_BRANCH}" \
+            --status completed --limit 50 --json databaseId,event \
+            --jq '[.[] | select(.event == "schedule" or .event == "workflow_dispatch")][0].databaseId // empty')"
+          if [ -z "${latest}" ]; then
+            echo "No nightly has completed on ${DEFAULT_BRANCH} yet" | tee -a "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          jobs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${latest}/jobs" --paginate \
+            --jq '.jobs[] | select(.name | startswith("Fuzz")) | "\(.name) \(.conclusion)"')"
+          [ -n "${jobs}" ] || fail "Nightly run ${latest} has no fuzz jobs"
+          failed="$(awk '$2 != "success" {print $1}' <<< "${jobs}")"
+          if [ -z "${failed}" ]; then
+            echo "Latest nightly, run ${latest}: every target passed" | tee -a "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          for target in ${failed}; do
+            [ "$(awk -v t="${target}" '$1 == t {print $2}' <<< "${jobs}")" = failure ] \
+              || fail "Nightly run ${latest}: ${target} didn't finish (no failure to check a fix against); run Fuzz by hand on ${DEFAULT_BRANCH} and release once it passes"
+            dir="${RUNNER_TEMP}/commitments-${target}"
+            gh run download "${latest}" --repo "${GITHUB_REPOSITORY}" --name "fuzz-failure-commitments-${target}" --dir "${dir}" \
+              || fail "Nightly run ${latest}: ${target} failed but published no commitments; run Fuzz by hand on ${DEFAULT_BRANCH} and release once it passes"
+            [ -s "${dir}/commitments" ] \
+              || fail "Nightly run ${latest}: ${target} failed with no failing input (a build failure?); run Fuzz by hand on ${DEFAULT_BRANCH} and release once it passes"
+            record=".github/fuzz-fixes/${latest}-${target}"
+            git cat-file -e "${SHA}:${record}" 2> /dev/null \
+              || fail "Nightly run ${latest} failed ${target}, and ${SHA} has no fix record ${record}"
+            : > "${dir}/reproduced"
+            while read -r path secret; do
+              [ -n "${path}" ] || continue
+              git cat-file -e "${SHA}:${path}" 2> /dev/null || fail "${record} names ${path}, which ${SHA} doesn't have"
+              { printf '%s\n' "${secret}"; git show "${SHA}:${path}"; } | sha256sum | cut -d ' ' -f 1 >> "${dir}/reproduced"
+            done < <(git show "${SHA}:${record}")
+            while read -r c; do
+              grep -qx "${c}" "${dir}/reproduced" \
+                || fail "Nightly run ${latest}: a failing input of ${target} isn't in ${SHA} (${record} doesn't reproduce commitment ${c})"
+            done < "${dir}/commitments"
+            echo "Latest nightly, run ${latest}: ${target} failed; ${SHA} carries the fix's inputs" | tee -a "${GITHUB_STEP_SUMMARY}"
+          done
 
   # Runs the repository's code, so it holds a read-only token. Its output goes to
   # a file, never the log: a failing fuzz input is a recipe against the
