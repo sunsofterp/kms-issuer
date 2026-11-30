@@ -7,10 +7,13 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -79,10 +82,37 @@ func TestOpenRefusesTampering(t *testing.T) {
 			t.Fatalf("flipping byte %d still opened, to %q", i, got)
 		}
 	}
-	for _, n := range []int{0, len(magic), len(magic) + 1, len(magic) + 2, len(magic) + 2 + 512, len(sealed) - 1} {
+	for n := range len(sealed) {
 		if _, err := open(sealed[:n], localUnwrap(k)); err == nil {
 			t.Fatalf("a file cut to %d bytes opened", n)
 		}
+	}
+}
+
+// The header is GCM's additional data: the same one-time key wrapped again (a
+// different, valid wrapping) must not open the ciphertext sealed under the first.
+func TestOpenBindsTheHeader(t *testing.T) {
+	k := privateKey(t)
+	dataKey := bytes.Repeat([]byte{7}, dataKeyLen)
+	rnd := io.MultiReader(bytes.NewReader(dataKey), rand.Reader)
+	sealed, err := seal(rnd, &k.PublicKey, []byte("a failing input"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := open(sealed, localUnwrap(k)); err != nil || string(got) != "a failing input" {
+		t.Fatalf("the original: %q, %v", got, err)
+	}
+	rewrapped, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, &k.PublicKey, dataKey, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrappedEnd := len(magic) + 2 + len(rewrapped)
+	swapped := slices.Concat(sealed[:len(magic)+2], rewrapped, sealed[wrappedEnd:])
+	if got, err := localUnwrap(k)(swapped[len(magic)+2 : wrappedEnd]); err != nil || !bytes.Equal(got, dataKey) {
+		t.Fatalf("the new wrapping should hold the same key: %v", err)
+	}
+	if got, err := open(swapped, localUnwrap(k)); err == nil {
+		t.Fatalf("opened under another header, to %q", got)
 	}
 }
 
@@ -111,36 +141,67 @@ func pemOf(t *testing.T, pub any) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
 }
 
+// fingerprint is the SHA-256 of a public key's DER, as publicKeySHA256 is.
+func fingerprint(t *testing.T, pub any) string {
+	t.Helper()
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(der)
+	return hex.EncodeToString(sum[:])
+}
+
 func TestParsePublicKey(t *testing.T) {
 	k := privateKey(t)
 	good := pemOf(t, &k.PublicKey)
-	if _, err := parsePublicKey(good); err != nil {
+	if _, err := parsePublicKey(good, fingerprint(t, &k.PublicKey)); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := parsePublicKey(good, publicKeySHA256); err == nil || !strings.Contains(err.Error(), "not the pinned one") {
+		t.Fatalf("an RSA 4096 key other than the pinned one: %v", err)
 	}
 	small, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := parsePublicKey(pemOf(t, &small.PublicKey), fingerprint(t, &small.PublicKey)); err == nil {
+		t.Error("RSA 2048, even pinned: accepted")
+	}
 	for name, p := range map[string][]byte{
-		"RSA 2048":       pemOf(t, &small.PublicKey),
 		"two blocks":     append(bytes.Clone(good), good...),
 		"not PEM":        []byte("hello"),
 		"private header": bytes.Replace(good, []byte("PUBLIC KEY"), []byte("RSA PRIVATE KEY"), 2),
 	} {
-		if _, err := parsePublicKey(p); err == nil {
+		if _, err := parsePublicKey(p, fingerprint(t, &k.PublicKey)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
 }
 
-// The committed key is the one the nightly seals to: it must parse.
+// The committed key is the pinned one, the KMS key's (README: its SHA-256 was
+// compared with what KMS GetPublicKey returns).
 func TestCommittedPublicKey(t *testing.T) {
 	p, err := os.ReadFile(filepath.Join("..", "..", ".github", "fuzz-key.pem"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := parsePublicKey(p); err != nil {
+	if _, err := parsePublicKey(p, publicKeySHA256); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestKeyRegion(t *testing.T) {
+	if r, err := keyRegion(defaultKey); err != nil || r != "us-east-1" {
+		t.Fatalf("%q, %v", r, err)
+	}
+	if r, err := keyRegion("arn:aws:kms:eu-west-2:111122223333:key/x"); err != nil || r != "eu-west-2" {
+		t.Fatalf("%q, %v", r, err)
+	}
+	for _, k := range []string{"alias/kms-issuer-fuzz", "be621f52-cc46-4501-848c-94af6bd5a152", "arn:aws:s3:::bucket", "arn:aws:kms::111122223333:key/x"} {
+		if _, err := keyRegion(k); err == nil {
+			t.Errorf("%q: accepted", k)
+		}
 	}
 }
 
@@ -191,27 +252,33 @@ func TestRunArguments(t *testing.T) {
 	}
 }
 
+// seal through run: to the committed key it writes a sealed file; to any other
+// RSA 4096 key it refuses.
 func TestRunSeal(t *testing.T) {
 	k := privateKey(t)
 	dir := t.TempDir()
-	pub := filepath.Join(dir, "key.pem")
+	other := filepath.Join(dir, "other.pem")
 	in := filepath.Join(dir, "in")
 	out := filepath.Join(dir, "out")
-	if err := os.WriteFile(pub, pemOf(t, &k.PublicKey), 0o600); err != nil {
+	if err := os.WriteFile(other, pemOf(t, &k.PublicKey), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(in, []byte("fuzz log"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"seal", "-public-key", pub, "-in", in, "-out", out}); err != nil {
+	committed := filepath.Join("..", "..", ".github", "fuzz-key.pem")
+	if err := run([]string{"seal", "-public-key", committed, "-in", in, "-out", out}); err != nil {
 		t.Fatal(err)
 	}
 	sealed, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := open(sealed, localUnwrap(k))
-	if err != nil || string(got) != "fuzz log" {
-		t.Fatalf("%q, %v", got, err)
+	if !bytes.HasPrefix(sealed, []byte(magic)) || bytes.Contains(sealed, []byte("fuzz log")) {
+		t.Fatal("not a sealed file, or it holds the plaintext")
+	}
+	err = run([]string{"seal", "-public-key", other, "-in", in, "-out", filepath.Join(dir, "out2")})
+	if err == nil || !strings.Contains(err.Error(), "not the pinned one") {
+		t.Fatalf("sealing to another key: %v", err)
 	}
 }

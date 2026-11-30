@@ -16,7 +16,12 @@
 //
 // A sealed file is: the magic line, the wrapped key's length (two bytes, big
 // endian), the wrapped key, the GCM nonce, and the ciphertext. Everything before
-// the nonce is authenticated as GCM's additional data.
+// the nonce is authenticated as GCM's additional data, so the ciphertext opens
+// only under the header it was sealed with.
+//
+// Sealing is encryption, not a signature: anyone can seal a file to the public
+// key. That a sealed file came from the nightly rests on where it was downloaded
+// from (that run's artifact).
 package main
 
 import (
@@ -29,6 +34,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"flag"
@@ -36,6 +42,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	kmstypes "github.com/aws/aws-sdk-go-v2/service/kms/types"
@@ -45,8 +52,12 @@ const (
 	magic = "kms-issuer fuzz sealed v1\n"
 	// defaultKey is the KMS key whose public key is .github/fuzz-key.pem.
 	defaultKey = "arn:aws:kms:us-east-1:169494030102:key/be621f52-cc46-4501-848c-94af6bd5a152"
-	keyBits    = 4096
-	dataKeyLen = 32
+	// publicKeySHA256 is the SHA-256 of that public key's DER (what KMS
+	// GetPublicKey returns). seal refuses any other key, so a changed
+	// .github/fuzz-key.pem can't quietly redirect the nightly's reports.
+	publicKeySHA256 = "6935fbfcc6da687773cb633be9af7df9a9682642e6e8f699169d3996c8db3b13"
+	keyBits         = 4096
+	dataKeyLen      = 32
 )
 
 func main() {
@@ -82,7 +93,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		pk, err := parsePublicKey(pemBytes)
+		pk, err := parsePublicKey(pemBytes, publicKeySHA256)
 		if err != nil {
 			return err
 		}
@@ -92,7 +103,12 @@ func run(args []string) error {
 		}
 	case "open":
 		ctx := context.Background()
-		cfg, err := awsconfig.LoadDefaultConfig(ctx)
+		region, err := keyRegion(*key)
+		if err != nil {
+			return err
+		}
+		// The key's own region, whatever the caller's default is.
+		cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(region))
 		if err != nil {
 			return err
 		}
@@ -106,10 +122,24 @@ func run(args []string) error {
 	return os.WriteFile(*out, result, 0o600)
 }
 
-func parsePublicKey(pemBytes []byte) (*rsa.PublicKey, error) {
+// keyRegion is the region in a KMS key ARN.
+func keyRegion(key string) (string, error) {
+	a, err := arn.Parse(key)
+	if err != nil || a.Service != "kms" || a.Region == "" {
+		return "", fmt.Errorf("-key must be a KMS key ARN, not %q", key)
+	}
+	return a.Region, nil
+}
+
+// parsePublicKey returns the RSA 4096 public key in pemBytes, if the SHA-256 of
+// its DER is wantSHA256.
+func parsePublicKey(pemBytes []byte, wantSHA256 string) (*rsa.PublicKey, error) {
 	block, rest := pem.Decode(pemBytes)
 	if block == nil || block.Type != "PUBLIC KEY" || len(bytes.TrimSpace(rest)) != 0 {
 		return nil, errors.New("the public key file must hold exactly one PUBLIC KEY PEM block")
+	}
+	if sum := sha256.Sum256(block.Bytes); hex.EncodeToString(sum[:]) != wantSHA256 {
+		return nil, errors.New("the public key is not the pinned one (publicKeySHA256)")
 	}
 	parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
 	if err != nil {

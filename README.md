@@ -285,22 +285,35 @@ one, its corpus is not saved, no pull request is opened, and the output, the fai
 new inputs are encrypted (`hack/fuzzseal`) to an RSA 4096 KMS key and uploaded as the artifact
 `fuzz-failure-<target>`. The next night starts from the last passing night's corpus, so it is likely to fail
 again until the fix is merged. The nightly needs only the key's public half, `.github/fuzz-key.pem`, and
-has no AWS access; only someone allowed `kms:Decrypt` on the key can read the artifact:
+has no AWS access; only someone allowed `kms:Decrypt` on the key can read the artifact.
+
+What stays public: that a run failed, which target, and how long into the ten minutes. The fuzz targets are
+public too, so what the nightly found, others can find again with similar effort; sealing withholds the
+input, not the fact that there is one. Fix quickly.
+
+Open the artifact in a directory outside the clone, so the plain output never sits in the working tree of a
+public repository (`.gitignore` also names these files):
 
 ```sh
-gh run download <run ID> --repo sunsofterp/kms-issuer --name fuzz-failure-<target>
-go run ./hack/fuzzseal open -in fuzz.sealed -out fuzz.tar.gz && tar -xzf fuzz.tar.gz
+d="$(mktemp -d)"
+gh run download <run ID> --repo sunsofterp/kms-issuer --name fuzz-failure-<target> --dir "$d"
+go run ./hack/fuzzseal open -in "$d/fuzz.sealed" -out "$d/fuzz.tar.gz" && tar -xzf "$d/fuzz.tar.gz" -C "$d"
 ```
 
 That gives `fuzz-failure/fuzz.log`, the failing input under `fuzz-failure/failing/pkg/...` and the night's new
-inputs under `fuzz-failure/new-inputs/pkg/...`, each at its repository path. Fix the bug and commit the inputs
-in a private fork of a
+inputs under `fuzz-failure/new-inputs/pkg/...`, each at its repository path. A sealed file is encrypted, not
+signed: anyone can seal a file to the public key. That it came from the nightly rests on downloading it from
+that run.
+
+Fix the bug and commit the inputs in a private fork of a
 [draft security advisory](https://github.com/sunsofterp/kms-issuer/security/advisories/new), and publish them
-together.
+together. GitHub runs no CI in an advisory's private fork, so run `make test`, `make vulncheck` and
+golangci-lint locally (CONTRIBUTING) before publishing.
 
 The key is `arn:aws:kms:us-east-1:169494030102:key/be621f52-cc46-4501-848c-94af6bd5a152`
-(`alias/kms-issuer-fuzz`), made by hand, with the key policy `.github/fuzz-key-policy.json`: the account
-administers the key, and only the user `michaelj` can decrypt:
+(`alias/kms-issuer-fuzz`), made by hand, with the key policy `.github/fuzz-key-policy.json`. Only the user
+`michaelj` is allowed `kms:Decrypt`. The account's administrators manage the key, so an administrator could
+give themselves decryption (a grant, or a changed key policy); CloudTrail records that and every decryption.
 
 ```sh
 aws kms create-key --region us-east-1 --key-spec RSA_4096 --key-usage ENCRYPT_DECRYPT \
@@ -310,8 +323,11 @@ aws kms create-alias --region us-east-1 --alias-name alias/kms-issuer-fuzz --tar
 aws kms get-public-key --region us-east-1 --key-id alias/kms-issuer-fuzz --query PublicKey --output text  # PEM body of .github/fuzz-key.pem
 ```
 
-To replace it, make a new key the same way, commit its public key, and change `defaultKey` in
-`hack/fuzzseal/main.go`; artifacts from before need the old key.
+`hack/fuzzseal` refuses to seal to any public key other than this one: `publicKeySHA256` in
+`hack/fuzzseal/main.go` pins it, so a changed `.github/fuzz-key.pem` fails its tests. To replace the key, make
+a new one the same way, commit its public key, and change `defaultKey` and `publicKeySHA256`
+(`openssl pkey -pubin -in .github/fuzz-key.pem -outform DER | sha256sum`); artifacts from before need the old
+key.
 
 GitHub disables scheduled workflows in a public repository after 60 days without activity, and a stopped
 nightly fails nothing. `gh workflow list --all --repo sunsofterp/kms-issuer` shows its state;

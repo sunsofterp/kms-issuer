@@ -36,6 +36,8 @@ jobs:
   fuzz:
     name: ${{ matrix.target }}
     runs-on: ubuntu-latest
+    # A job past this ends cancelled, not failed: nothing is sealed, uploaded or
+    # saved, and the plain log goes with the runner.
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -81,7 +83,7 @@ jobs:
             tail -n 3 "${RUNNER_TEMP}/fuzz.log"
             exit 0
           fi
-          echo "::error::${TARGET} failed. Its output and any failing input are in the encrypted artifact fuzz-failure-${TARGET}; the README's Fuzzing section says how to decrypt it."
+          echo "::error::${TARGET} failed. Its output and any failing input are not printed; the next steps encrypt them into the artifact fuzz-failure-${TARGET} (README, \"A nightly failure is private\")."
           exit 1
 
       # The corpus Go keeps under $GOCACHE/fuzz/<import path>/<target>/, less
