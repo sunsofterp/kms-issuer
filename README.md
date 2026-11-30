@@ -166,7 +166,7 @@ metadata:
   name: internal-ca
   namespace: my-ca-namespace
 spec:
-  keyId: <issuing key ARN>   # immutable
+  keyId: <issuing key ARN> # immutable
   permittedDNSDomains: [example.internal]
   maxCertificateDuration: 720h
   intermediateCertificate: |
@@ -257,23 +257,34 @@ tests and the controller tests against a local API server (envtest); `make vulnc
 for known vulnerabilities.
 
 The signing policy (`pkg/policy`) and intermediate validation (`pkg/kmsca`) have Go fuzz targets. `make test`
-runs their seed inputs as fixed cases: accepted inputs, and one per rule that breaks only that rule. The
-`Fuzz` workflow fuzzes each target for 10 minutes every night, starting from the corpus the last run saved. To
-fuzz one target locally:
+runs their seeds as fixed cases: the inputs in the test code (accepted ones, and one per rule that breaks
+only that rule) and every input committed under `<package>/testdata/fuzz/<target>/`. To fuzz one target
+locally:
 
 ```sh
 go test -run='^$' -fuzz='^FuzzTemplateNames$' -fuzztime=5m ./pkg/policy
 ```
 
-A failing input is written to `<package>/testdata/fuzz/<target>/`, where every `go test` runs it as a case;
-commit it there with the fix.
+Go keeps each input that reaches code no earlier input reached in its cache (`$(go env GOCACHE)/fuzz/`), and
+starts the next fuzzing run from them; a plain `go test` never reads that cache. Committing those inputs under
+`testdata/fuzz` makes them seeds: every `go test` then replays them, and a change that makes one fail fails
+its pull request. Go names each by its SHA-256, so the same input never lands twice. A failing input is
+written to `testdata/fuzz` directly; commit it there with the fix.
+
+The `Fuzz` workflow fuzzes each target for 10 minutes every night, starting from the committed inputs and the
+corpus the last passing night saved. When every target passes, the inputs it found that aren't committed are
+added, by a job that can write nothing else, to one open pull request (a new one if none is open), with a
+comment counting them per target. Falling counts mean the fuzzer is finding little that is new. GitHub runs no
+checks on a pull request a workflow opened or pushed to; close and reopen it to run CI.
 
 ### A nightly failure is private
 
 This repository, its logs and its artifacts are public, and a fuzz failure is a recipe for getting something
 past the signing policy. So the nightly never prints Go's output. When a target fails, its log says only which
-one, and the output and failing input are encrypted (`hack/fuzzseal`) to an RSA 4096 KMS key and uploaded as
-the artifact `fuzz-failure-<target>`. The nightly needs only the key's public half, `.github/fuzz-key.pem`, and
+one, its corpus is not saved, no pull request is opened, and the output, the failing input and the night's
+new inputs are encrypted (`hack/fuzzseal`) to an RSA 4096 KMS key and uploaded as the artifact
+`fuzz-failure-<target>`. The next night starts from the last passing night's corpus, so it is likely to fail
+again until the fix is merged. The nightly needs only the key's public half, `.github/fuzz-key.pem`, and
 has no AWS access; only someone allowed `kms:Decrypt` on the key can read the artifact:
 
 ```sh
@@ -281,9 +292,10 @@ gh run download <run ID> --repo sunsofterp/kms-issuer --name fuzz-failure-<targe
 go run ./hack/fuzzseal open -in fuzz.sealed -out fuzz.tar.gz && tar -xzf fuzz.tar.gz
 ```
 
-That gives `fuzz-failure/fuzz.log` and `fuzz-failure/pkg/<package>/testdata/fuzz/<target>/<input>`. Fix the bug
-and add the input as a case in a private fork of a
-[draft security advisory](https://github.com/sunsofterp/kms-issuer/security/advisories/new), and publish both
+That gives `fuzz-failure/fuzz.log`, the failing input under `fuzz-failure/failing/pkg/...` and the night's new
+inputs under `fuzz-failure/new-inputs/pkg/...`, each at its repository path. Fix the bug and commit the inputs
+in a private fork of a
+[draft security advisory](https://github.com/sunsofterp/kms-issuer/security/advisories/new), and publish them
 together.
 
 The key is `arn:aws:kms:us-east-1:169494030102:key/be621f52-cc46-4501-848c-94af6bd5a152`
