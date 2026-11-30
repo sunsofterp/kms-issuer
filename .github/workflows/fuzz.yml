@@ -12,13 +12,16 @@ name: Fuzz
 # is the fuzzer running out of new cases.
 #
 # A failing night: this repository, its logs and artifacts are public, and a
-# failure is a recipe for getting something past the signing policy. So Go's
-# output never reaches the log, the corpus cache is not saved, and no pull request
-# is opened. The output, the failing input and that night's new inputs are
-# encrypted to the KMS key whose public key is .github/fuzz-key.pem and uploaded
-# as an artifact; the log says only which target failed. Only the key's holder
-# can decrypt it (README, "A nightly failure is private"); the fix and the inputs
-# are then made in a private security advisory and published together.
+# failure on main may mean the latest release has the same bug, a recipe for
+# getting something past its signing policy. What this protects is released
+# versions; the saved corpus itself is public, and a change on main that makes a
+# saved input fail is public at once, by design (README, "A nightly failure is
+# private"). So Go's output never reaches the log, the night's corpus is dropped
+# (not saved to the cache), and no pull request is opened. The output, the
+# failing input and that night's new inputs are encrypted to the KMS key whose
+# public key is .github/fuzz-key.pem and uploaded as an artifact; the log says
+# only which target failed. Only the key's holder can decrypt it; the fix and the
+# inputs are then made in a private security advisory and published together.
 
 on:
   schedule:
@@ -105,7 +108,7 @@ jobs:
             echo "$(find "${dest}" -type f | wc -l) new inputs not committed yet"
           fi
 
-      # Only after a pass: a failing night's corpus may hold the failing input.
+      # Only after a pass: a failing night's corpus is dropped.
       - name: Save the corpus
         if: success()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

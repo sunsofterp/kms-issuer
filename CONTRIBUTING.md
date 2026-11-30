@@ -63,3 +63,13 @@ Run tests:
 ```console
 make test
 ```
+
+## Releasing
+
+Cut a release only from a commit the nightly `Fuzz` workflow has passed on, all four targets green. The
+release workflow runs `make test` (the fuzz targets' seeds and committed inputs) but no fuzzing; the nightly
+is what catches a regression on `main` before it ships. Check the last run for the commit:
+
+```console
+gh run list --repo sunsofterp/kms-issuer --workflow fuzz.yml --commit <commit> --json conclusion,headSha
+```

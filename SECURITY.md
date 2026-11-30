@@ -2,7 +2,8 @@
 
 ## Supported Versions
 
-Only the latest release is supported.
+Only the latest release is supported. Bugs in unreleased commits on `main` are not treated as
+vulnerabilities.
 
 ## Reporting a Vulnerability
 

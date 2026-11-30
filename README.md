@@ -279,8 +279,17 @@ checks on a pull request a workflow opened or pushed to; close and reopen it to 
 
 ### A nightly failure is private
 
-This repository, its logs and its artifacts are public, and a fuzz failure is a recipe for getting something
-past the signing policy. So the nightly never prints Go's output. When a target fails, its log says only which
+What this protects is released versions. Only the latest release is supported (SECURITY.md), and a release
+is cut only from a commit a nightly has passed (CONTRIBUTING, "Releasing"). The nightly fuzzes `main`, so a
+failure there may mean the latest release has the same bug; the input is withheld until the fix is released.
+
+It does not make the fuzz corpus private. Every saved input is public: in the corpus cache, in the
+`new-inputs-<target>` artifacts, and in the inputs pull request. A change on `main` that makes a saved input
+fail is therefore public at once. That is accepted: `main` is not a release, and a bug in unreleased work is
+not treated as a vulnerability.
+
+This repository, its logs and its artifacts are public, and a fuzz failure may be a recipe for getting
+something past the signing policy of a released version. So the nightly never prints Go's output. When a target fails, its log says only which
 one, its corpus is not saved, no pull request is opened, and the output, the failing input and the night's
 new inputs are encrypted (`hack/fuzzseal`) to an RSA 4096 KMS key and uploaded as the artifact
 `fuzz-failure-<target>`. The next night starts from the last passing night's corpus, so it is likely to fail
