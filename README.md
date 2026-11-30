@@ -280,8 +280,13 @@ checks on a pull request a workflow opened or pushed to; close and reopen it to 
 ### A nightly failure is private
 
 What this protects is released versions. Only the latest release is supported (SECURITY.md), and a release
-is cut only from a commit a nightly has passed (CONTRIBUTING, "Releasing"). The nightly fuzzes `main`, so a
-failure there may mean the latest release has the same bug; the input is withheld until the fix is released.
+never contains a known nightly failure (CONTRIBUTING, "Releasing"). The nightly fuzzes `main`, so a failure
+there may mean the latest release has the same bug; the input is withheld until the fix is released.
+
+Not every failure is a vulnerability. Sealing every failure is a precaution in case one is. Once it is
+decrypted, decide whether it can be exploited in a released version. If it can, fix it privately and release
+the fix as below. If it can't, fix it like any other bug, in an ordinary pull request that also commits the
+failing input under `testdata/fuzz`.
 
 It does not make the fuzz corpus private. Every saved input is public: in the corpus cache, in the
 `new-inputs-<target>` artifacts, and in the inputs pull request. A change on `main` that makes a saved input
@@ -314,10 +319,12 @@ inputs under `fuzz-failure/new-inputs/pkg/...`, each at its repository path. A s
 signed: anyone can seal a file to the public key. That it came from the nightly rests on downloading it from
 that run.
 
-Fix the bug and commit the inputs in a private fork of a
-[draft security advisory](https://github.com/sunsofterp/kms-issuer/security/advisories/new), and publish them
-together. GitHub runs no CI in an advisory's private fork, so run `make test`, `make vulncheck` and
-golangci-lint locally (CONTRIBUTING) before publishing.
+For a vulnerability: fix the bug and commit the inputs in a private fork of a
+[draft security advisory](https://github.com/sunsofterp/kms-issuer/security/advisories/new). GitHub runs no
+CI in an advisory's private fork, so run `make test`, `make vulncheck` and golangci-lint locally
+(CONTRIBUTING) first. Then, together: merge the fix to `main`, publish a release from that commit at once (no
+need to wait for a nightly), and publish the advisory. The fix is public from the merge; the release follows
+as soon as its workflow has built it.
 
 The key is `arn:aws:kms:us-east-1:169494030102:key/be621f52-cc46-4501-848c-94af6bd5a152`
 (`alias/kms-issuer-fuzz`), made by hand, with the key policy `.github/fuzz-key-policy.json`. Only the user

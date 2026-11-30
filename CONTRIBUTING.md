@@ -66,10 +66,7 @@ make test
 
 ## Releasing
 
-Cut a release only from a commit the nightly `Fuzz` workflow has passed on, all four targets green. The
-release workflow runs `make test` (the fuzz targets' seeds and committed inputs) but no fuzzing; the nightly
-is what catches a regression on `main` before it ships. Check the last run for the commit:
-
-```console
-gh run list --repo sunsofterp/kms-issuer --workflow fuzz.yml --commit <commit> --json conclusion,headSha
-```
+Never release a version with a known nightly fuzz failure: one the nightly failed on, or one that doesn't fix a
+failure the nightly has found. There's no need to wait for a nightly to release. The nightly is a search for
+new cases, and everything it finds is committed under `testdata/fuzz`, which every `go test` (and so the
+release workflow's `make test`) runs.
