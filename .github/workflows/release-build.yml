@@ -1,0 +1,224 @@
+name: Release build
+
+# Started by "Release" (release.yml) after its gates passed, at the new tag, so
+# that every signature names this workflow at that tag
+# (release-build.yml@refs/tags/<version>; README, "Making the CA" and "Install").
+# It builds and signs kms-ca, the image and the chart, attaches the files to the
+# draft release, and publishes it.
+#
+# It refuses to build unless the "Release" run it names passed its gates for
+# exactly this version and commit, on the default branch: a tag pushed by hand,
+# or this workflow started by hand, cannot skip the gates. If a step after the
+# gates fails (a registry or signing outage), re-run this workflow's failed
+# jobs; the gates need not run again.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version being released (set by release.yml)
+        required: true
+        type: string
+      gate_run:
+        description: The ID of the Release run whose gates passed (set by release.yml)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-build-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check this run and its gate run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          GATE_RUN: ${{ inputs.gate_run }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "${GATE_RUN}" =~ ^[0-9]+$ ]] || fail "gate_run must be a run ID"
+          [ "${GITHUB_REF}" = "refs/tags/${VERSION}" ] || fail "Run at refs/tags/${VERSION}, not ${GITHUB_REF}"
+          run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GATE_RUN}")"
+          [ "$(jq -r .path <<< "${run}")" = ".github/workflows/release.yml" ] || fail "Run ${GATE_RUN} is not release.yml"
+          [ "$(jq -r .event <<< "${run}")" = "workflow_dispatch" ] || fail "Run ${GATE_RUN} was not started by hand"
+          [ "$(jq -r .head_branch <<< "${run}")" = "${DEFAULT_BRANCH}" ] || fail "Run ${GATE_RUN} did not run ${DEFAULT_BRANCH}'s release.yml"
+          jobs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GATE_RUN}/jobs" --paginate --jq '.jobs[] | "\(.name) \(.conclusion)"')"
+          grep -qx 'check success' <<< "${jobs}" || fail "Run ${GATE_RUN}'s check job did not pass"
+          grep -qx 'gate success' <<< "${jobs}" || fail "Run ${GATE_RUN}'s gate job did not pass"
+          # What the gate passed: its record names the version and the commit.
+          gh run download "${GATE_RUN}" --repo "${GITHUB_REPOSITORY}" --name release-gated --dir "${RUNNER_TEMP}/gated" \
+            || fail "Run ${GATE_RUN} has no record of what its gate passed"
+          [ "$(cat "${RUNNER_TEMP}/gated/gated")" = "${VERSION} ${GITHUB_SHA}" ] \
+            || fail "Run ${GATE_RUN} gated $(cat "${RUNNER_TEMP}/gated/gated"), not ${VERSION} ${GITHUB_SHA}"
+          release="$(gh release view "${VERSION}" --repo "${GITHUB_REPOSITORY}" --json isDraft,tagName)"
+          [ "$(jq -r .isDraft <<< "${release}")" = true ] || fail "No draft release ${VERSION}"
+          echo "Building ${VERSION} at ${GITHUB_SHA}, gated by run ${GATE_RUN}" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+  # kms-ca, the tool administrators run with the root key: built from the
+  # released commit, with checksums and a keyless cosign signature, attached to
+  # the release. Verify before use (README, "Making the CA").
+  kms-ca:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # upload to the draft release
+      id-token: write # keyless cosign signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: |
+          mkdir dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+            os=${target%/*}; arch=${target#*/}; ext=""
+            if [ "${os}" = windows ]; then ext=.exe; fi
+            CGO_ENABLED=0 GOOS=${os} GOARCH=${arch} go build -trimpath -o "dist/kms-ca-${os}-${arch}${ext}" ./cmd/kms-ca
+          done
+          (cd dist && sha256sum kms-ca-* > SHA256SUMS)
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign the checksums
+        run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: gh release upload "${VERSION}" dist/* --repo "${GITHUB_REPOSITORY}" --clobber
+
+  docker:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless cosign signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Docker meta
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: |
+            ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{raw}},value=${{ inputs.version }}
+
+      - name: Login to GitHub Packages
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish a docker image
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign the image by digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "ghcr.io/${GITHUB_REPOSITORY}@${DIGEST}"
+
+      - name: Record the digest to pin
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          echo "Image digest (pin this in the chart's image.digest): ${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
+
+  helm:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless cosign signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Helm
+        uses: Azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      - name: Login to GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: echo "${TOKEN}" | helm registry login ghcr.io -u "${OWNER}" --password-stdin
+
+      - name: Package and push Helm chart
+        id: push
+        shell: bash
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          helm package charts/kms-issuer
+          helm push kms-issuer-*.tgz "oci://ghcr.io/${OWNER}/charts" 2>&1 | tee push.txt
+          digest=$(grep -o 'sha256:[0-9a-f]\{64\}' push.txt | head -n1)
+          test -n "${digest}"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Log cosign in to GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: echo "${TOKEN}" | cosign login ghcr.io -u "${OWNER}" --password-stdin
+
+      - name: Sign the chart by digest
+        env:
+          OWNER: ${{ github.repository_owner }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "ghcr.io/${OWNER}/charts/kms-issuer@${DIGEST}"
+
+  # Last: the draft becomes the release, its files attached and signed.
+  publish:
+    needs: [kms-ca, docker, helm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release edit "${VERSION}" --repo "${GITHUB_REPOSITORY}" --draft=false --verify-tag
+          echo "Published ${VERSION}" | tee -a "${GITHUB_STEP_SUMMARY}"

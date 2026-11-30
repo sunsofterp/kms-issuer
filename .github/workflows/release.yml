@@ -1,167 +1,263 @@
-name: Release artifacts
+name: Release
+run-name: Release ${{ inputs.version }}
+
+# The one way to release (CONTRIBUTING, "Releasing"). Run it by hand with the
+# version and the commit. Nothing becomes public unless the gates pass:
+#
+# 1. check: the version is new and higher than the latest release, and the commit
+#    is on the default branch;
+# 2. gate (read-only token, runs the repository's code): make test, make
+#    vulncheck, and every input the nightly has saved, replayed as a test: the
+#    released code passes every input the fuzzer has found, committed or not;
+# 3. on a gate failure: its output is encrypted (hack/fuzzseal) and attached to
+#    a draft release for the version, which only people with write access see,
+#    and the log says only which gate failed. A failure here wasn't expected, so
+#    it is read and judged (is it a vulnerability?) before anything is public;
+# 4. on a pass: the tag is created at the commit, with a draft release, and
+#    "Release build" (release-build.yml) is started at that tag. It builds and
+#    signs at the tag, attaches everything and publishes the release.
 
 on:
-  release:
-    types:
-      - published
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, vMAJOR.MINOR.PATCH (higher than the latest release)
+        required: true
+        type: string
+      commit:
+        description: Commit to release (default the default branch's latest)
+        required: false
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  # Nothing is published unless the released commit passes the tests and the
-  # vulnerability check.
-  test:
+  check:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - name: Test
-        run: make test
-      - name: Vulnerability check
-        run: make vulncheck
-
-  # kms-ca, the tool administrators run with the root key: built from the released
-  # commit, with checksums and a keyless cosign signature, attached to the release.
-  # Verify before use (README, "Making the CA").
-  kms-ca:
-    needs: test
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write # upload to the release
-      id-token: write # keyless cosign signing
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - name: Build
-        run: |
-          mkdir dist
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
-            os=${target%/*}; arch=${target#*/}; ext=""
-            if [ "${os}" = windows ]; then ext=.exe; fi
-            CGO_ENABLED=0 GOOS=${os} GOARCH=${arch} go build -trimpath -o "dist/kms-ca-${os}-${arch}${ext}" ./cmd/kms-ca
-          done
-          (cd dist && sha256sum kms-ca-* > SHA256SUMS)
-      - name: Install cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-      - name: Sign the checksums
-        run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
-      - name: Attach to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "${TAG}" dist/* --repo "${GITHUB_REPOSITORY}"
-
-  docker:
-    needs: test
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-      id-token: write # keyless cosign signing
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Docker meta
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: |
-            ghcr.io/${{ github.repository }}
-          tags: |
-            type=semver,pattern={{raw}}
-
-      - name: Login to GitHub Packages
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and publish a docker image
-        id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          platforms: linux/amd64,linux/arm64
-          push: true
-          provenance: mode=max
-          sbom: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-
-      - name: Install cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-
-      - name: Sign the image by digest
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: cosign sign --yes "ghcr.io/${GITHUB_REPOSITORY}@${DIGEST}"
-
-      - name: Record the digest to pin
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          echo "Image digest (pin this in the chart's image.digest): ${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
-
-  helm:
-    needs: test
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-      id-token: write # keyless cosign signing
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.check.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup Helm
-        uses: Azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-
-      - name: Login to GHCR
+      - name: Check the version and commit
+        id: check
         env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OWNER: ${{ github.repository_owner }}
-        run: echo "${TOKEN}" | helm registry login ghcr.io -u "${OWNER}" --password-stdin
-
-      - name: Package and push Helm chart
-        id: push
-        env:
-          OWNER: ${{ github.repository_owner }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          helm package charts/kms-issuer
-          helm push kms-issuer-*.tgz "oci://ghcr.io/${OWNER}/charts" 2>&1 | tee push.txt
-          digest=$(grep -o 'sha256:[0-9a-f]\{64\}' push.txt | head -n1)
-          test -n "${digest}"
-          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          if ! [[ "${VERSION}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::The version must be vMAJOR.MINOR.PATCH, not ${VERSION}"
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/${VERSION}" > /dev/null; then
+            echo "::error::Tag ${VERSION} exists already"
+            exit 1
+          fi
+          if gh release view "${VERSION}" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
+            echo "::error::A release (or draft) ${VERSION} exists already; delete the draft to retry"
+            exit 1
+          fi
+          # No release yet (404): nothing to be higher than.
+          if ! latest="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name 2> /dev/null)"; then
+            latest=""
+          fi
+          if [ -n "${latest}" ] && [ "$(printf '%s\n%s\n' "${latest}" "${VERSION}" | sort -V | tail -n 1)" != "${VERSION}" ]; then
+            echo "::error::${VERSION} is not higher than the latest release, ${latest}"
+            exit 1
+          fi
+          sha="$(git rev-parse --verify "${COMMIT:-origin/${DEFAULT_BRANCH}}^{commit}")"
+          if ! git merge-base --is-ancestor "${sha}" "origin/${DEFAULT_BRANCH}"; then
+            echo "::error::${sha} is not on ${DEFAULT_BRANCH}"
+            exit 1
+          fi
+          echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
+          echo "Releasing ${VERSION} at ${sha}" | tee -a "${GITHUB_STEP_SUMMARY}"
 
-      - name: Install cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+  # Runs the repository's code, so it holds a read-only token. Its output goes to
+  # a file, never the log: a failing fuzz input is a recipe against the
+  # latest release.
+  gate:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The nightly's cache path, so its saved corpus restores here.
+      GOCACHE: ${{ github.workspace }}/../gocache
+      SHA: ${{ needs.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
 
-      - name: Log cosign in to GHCR
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # Each target's latest corpus a passing nightly saved on the default branch,
+      # for these fuzz tests (fuzz.yml's key). They land in one tree, a directory
+      # per target.
+      - name: Restore FuzzTemplateNames's saved corpus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GOCACHE }}/fuzz
+          key: fuzz-FuzzTemplateNames-${{ hashFiles('pkg/**/*_fuzz_test.go') }}-release-${{ github.run_id }}
+          restore-keys: fuzz-FuzzTemplateNames-${{ hashFiles('pkg/**/*_fuzz_test.go') }}-
+      - name: Restore FuzzTemplateCSR's saved corpus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GOCACHE }}/fuzz
+          key: fuzz-FuzzTemplateCSR-${{ hashFiles('pkg/**/*_fuzz_test.go') }}-release-${{ github.run_id }}
+          restore-keys: fuzz-FuzzTemplateCSR-${{ hashFiles('pkg/**/*_fuzz_test.go') }}-
+      - name: Restore FuzzValidateIntermediate's saved corpus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GOCACHE }}/fuzz
+          key: fuzz-FuzzValidateIntermediate-${{ hashFiles('pkg/**/*_fuzz_test.go') }}-release-${{ github.run_id }}
+          restore-keys: fuzz-FuzzValidateIntermediate-${{ hashFiles('pkg/**/*_fuzz_test.go') }}-
+      - name: Restore FuzzValidConstraintDomain's saved corpus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GOCACHE }}/fuzz
+          key: fuzz-FuzzValidConstraintDomain-${{ hashFiles('pkg/**/*_fuzz_test.go') }}-release-${{ github.run_id }}
+          restore-keys: fuzz-FuzzValidConstraintDomain-${{ hashFiles('pkg/**/*_fuzz_test.go') }}-
+
+      # Saved inputs not committed yet go under testdata/fuzz beside the
+      # committed ones, so the tests below replay them as seeds.
+      - name: Add the saved inputs as seeds
+        run: |
+          set -euo pipefail
+          module="$(go list -m)"
+          n=0
+          shopt -s nullglob
+          for dir in "${GOCACHE}/fuzz/${module}"/pkg/*/Fuzz*; do
+            target="${dir##*/}"
+            pkg="$(basename "$(dirname "${dir}")")"
+            dest="pkg/${pkg}/testdata/fuzz/${target}"
+            for f in "${dir}"/*; do
+              if [ ! -e "${dest}/${f##*/}" ]; then
+                mkdir -p "${dest}"
+                cp "${f}" "${dest}/"
+                n=$((n + 1))
+              fi
+            done
+          done
+          echo "${n} saved inputs not committed, added as seeds" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: Test (with every saved input)
+        run: |
+          if ! make test > "${RUNNER_TEMP}/gate.log" 2>&1; then
+            echo "::error::make test failed. The output is not printed; it is encrypted and attached to the draft release."
+            exit 1
+          fi
+          echo "make test: pass"
+
+      - name: Vulnerability check
+        run: |
+          if ! make vulncheck >> "${RUNNER_TEMP}/gate.log" 2>&1; then
+            echo "::error::make vulncheck failed. The output is not printed; it is encrypted and attached to the draft release."
+            exit 1
+          fi
+          echo "make vulncheck: pass"
+
+      # Release build checks this record before it builds anything.
+      - name: Record what passed
         env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OWNER: ${{ github.repository_owner }}
-        run: echo "${TOKEN}" | cosign login ghcr.io -u "${OWNER}" --password-stdin
+          VERSION: ${{ inputs.version }}
+        run: echo "${VERSION} ${SHA}" > "${RUNNER_TEMP}/gated"
 
-      - name: Sign the chart by digest
+      - name: Upload the record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-gated
+          path: ${{ runner.temp }}/gated
+          if-no-files-found: error
+
+      # The log and the saved inputs that were added: the failing one is among
+      # them, or among the committed seeds.
+      - name: Encrypt the gate's output
+        id: seal
+        if: failure()
+        run: |
+          out="${RUNNER_TEMP}/release-gate-failure"
+          mkdir -p "${out}/added-inputs"
+          if [ -f "${RUNNER_TEMP}/gate.log" ]; then cp "${RUNNER_TEMP}/gate.log" "${out}/"; fi
+          git ls-files -z --others --exclude-standard -- pkg | xargs -0 --no-run-if-empty cp --parents -t "${out}/added-inputs"
+          echo "${SHA}" > "${out}/commit"
+          tar -czf "${RUNNER_TEMP}/gate.tar.gz" -C "${RUNNER_TEMP}" release-gate-failure
+          go run ./hack/fuzzseal seal -in "${RUNNER_TEMP}/gate.tar.gz" -out "${RUNNER_TEMP}/release-gate-failure.sealed"
+
+      - name: Upload the encrypted output
+        if: failure() && steps.seal.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-gate-failure
+          path: ${{ runner.temp }}/release-gate-failure.sealed
+          if-no-files-found: error
+
+  # A failed gate: a draft release for the version holds the encrypted report.
+  # Its own job: the gate ran the repository's code and holds no write token.
+  report-failure:
+    needs: [check, gate]
+    if: failure() && needs.check.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download the encrypted output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-gate-failure
+          path: ${{ runner.temp }}/report
+
+      - name: Attach it to a draft release
         env:
-          OWNER: ${{ github.repository_owner }}
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: cosign sign --yes "ghcr.io/${OWNER}/charts/kms-issuer@${DIGEST}"
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ needs.check.outputs.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh release create "${VERSION}" --repo "${GITHUB_REPOSITORY}" --draft --target "${SHA}" \
+            --title "${VERSION}: release gate failed" \
+            --notes "The release gate failed in ${RUN_URL}. Its output is encrypted in release-gate-failure.sealed (README, \"A nightly failure is private\", says how to open it). Judge whether it is a vulnerability before anything about it is public. Delete this draft to release ${VERSION} again after the fix."
+          gh release upload "${VERSION}" --repo "${GITHUB_REPOSITORY}" "${RUNNER_TEMP}/report/release-gate-failure.sealed"
+          echo "::error::The release gate failed; its encrypted output is on the draft release ${VERSION}."
+          exit 1
+
+  # A pass: the tag at the commit, a draft release, and the build at the tag.
+  tag:
+    needs: [check, gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # the tag and the draft
+      actions: write # start release-build.yml
+    steps:
+      - name: Tag, draft, and start the build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ needs.check.outputs.sha }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${VERSION}" -f sha="${SHA}" > /dev/null
+          gh release create "${VERSION}" --repo "${GITHUB_REPOSITORY}" --draft --verify-tag \
+            --title "${VERSION}" --generate-notes
+          gh workflow run release-build.yml --repo "${GITHUB_REPOSITORY}" --ref "${VERSION}" \
+            -f version="${VERSION}" -f gate_run="${GITHUB_RUN_ID}"
+          echo "Tagged ${VERSION} at ${SHA}; Release build started at the tag." | tee -a "${GITHUB_STEP_SUMMARY}"

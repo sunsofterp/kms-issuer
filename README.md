@@ -79,14 +79,14 @@ certificates are in the issuance log; only the recorded one is handed out.
 Create two asymmetric `SIGN_VERIFY` KMS keys (RSA 3072 or 4096) outside the cluster: the root key, which no
 workload may use, and the issuing key. Then:
 
-Use the `kms-ca` binary attached to the release you deploy, after verifying that the release workflow signed
-it at that release's tag and commit (a signature from any other workflow, branch or commit is refused):
+Use the `kms-ca` binary attached to the release you deploy, after verifying that the release build workflow
+signed it at that release's tag and commit (a signature from any other workflow, branch or commit is refused):
 
 ```console
 TAG=v5.3.0                                   # the release you deploy
 COMMIT=<the full commit hash the tag names>  # e.g. from `git rev-list -n 1 "${TAG}"` in a checkout
 cosign verify-blob --bundle SHA256SUMS.sigstore.json \
-  --certificate-identity "https://github.com/sunsofterp/kms-issuer/.github/workflows/release.yml@refs/tags/${TAG}" \
+  --certificate-identity "https://github.com/sunsofterp/kms-issuer/.github/workflows/release-build.yml@refs/tags/${TAG}" \
   --certificate-github-workflow-sha "${COMMIT}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
@@ -127,12 +127,12 @@ helm upgrade --install kms-issuer oci://ghcr.io/sunsofterp/charts/kms-issuer \
 ```
 
 `image.digest` is required: use the digest a release records. Release images and the chart are signed with
-cosign (keyless) by the release workflow; images also carry SBOM and provenance attestations. Verify (or
-enforce at admission) that exact signer identity, never a pattern over the repository:
+cosign (keyless) by the release build workflow; images also carry SBOM and provenance attestations. Verify
+(or enforce at admission) that exact signer identity, never a pattern over the repository:
 
 ```console
 cosign verify ghcr.io/sunsofterp/kms-issuer@sha256:... \
-  --certificate-identity "https://github.com/sunsofterp/kms-issuer/.github/workflows/release.yml@refs/tags/${TAG}" \
+  --certificate-identity "https://github.com/sunsofterp/kms-issuer/.github/workflows/release-build.yml@refs/tags/${TAG}" \
   --certificate-github-workflow-sha "${COMMIT}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -327,9 +327,9 @@ that run.
 For a vulnerability: fix the bug and commit the inputs in a private fork of a
 [draft security advisory](https://github.com/sunsofterp/kms-issuer/security/advisories/new). GitHub runs no
 CI in an advisory's private fork, so run `make test`, `make vulncheck` and golangci-lint locally
-(CONTRIBUTING) first. Then, together: merge the fix to `main`, publish a release from that commit at once (no
-need to wait for a nightly), and publish the advisory. The fix is public from the merge; the release follows
-as soon as its workflow has built it.
+(CONTRIBUTING) first. Then, together: merge the fix to `main`, run the Release workflow for that commit at once
+(no need to wait for a nightly; CONTRIBUTING, "Releasing"), and publish the advisory once the release is out.
+The fix is public from the merge; the release follows as soon as its gates pass and its build finishes.
 
 The key is `arn:aws:kms:us-east-1:169494030102:key/be621f52-cc46-4501-848c-94af6bd5a152`
 (`alias/kms-issuer-fuzz`), made by hand, with the key policy `.github/fuzz-key-policy.json`. Only the user

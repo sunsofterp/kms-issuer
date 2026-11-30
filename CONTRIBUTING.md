@@ -68,5 +68,24 @@ make test
 
 Never release a version with a known nightly fuzz failure: one the nightly failed on, or one that doesn't fix a
 failure the nightly has found. There's no need to wait for a nightly to release. The nightly is a search for
-new cases, and everything it finds is committed under `testdata/fuzz`, which every `go test` (and so the
-release workflow's `make test`) runs.
+new cases; what it finds goes under `testdata/fuzz` once its pull request is merged, and the release gate
+replays the rest.
+
+Release only with the `Release` workflow (Actions, "Release", "Run workflow"): give the version (`vX.Y.Z`,
+higher than the latest release) and optionally the commit (default: `main`'s latest). Nothing is public
+unless its gates pass:
+
+1. It checks the version and that the commit is on `main`.
+2. The gate runs `make test` and `make vulncheck` on that commit, with every input the nightly has saved
+   added as a seed, committed or not, so the release passes every input the fuzzer has found.
+3. If the gate fails, its output is encrypted and attached to a draft release for the version (visible only
+   with write access); the log says only which gate failed. Open it as for a nightly failure (README, "A
+   nightly failure is private"), judge whether it is a vulnerability, fix it, delete the draft, and run
+   `Release` again.
+4. If it passes, it tags the commit, creates a draft release with generated notes, and starts `Release build`
+   at the tag, which builds and signs `kms-ca`, the image and the chart, attaches them and publishes the
+   release. The tag is public from this step; the release follows when the build finishes.
+
+`Release build` refuses to run unless the `Release` run it is given passed its gates, on `main`'s workflow,
+for exactly that version and commit, so a tag pushed by hand can't skip them. If it fails after the gates
+(a registry or signing outage), re-run its failed jobs.
