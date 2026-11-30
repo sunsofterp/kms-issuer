@@ -302,8 +302,11 @@ This repository, its logs and its artifacts are public, and a fuzz failure may b
 something past the signing policy of a released version. So the nightly never prints Go's output. When a target fails, its log says only which
 one, its corpus is not saved, no pull request is opened, and the output, the failing input and the night's
 new inputs are encrypted (`hack/fuzzseal`) to an RSA 4096 KMS key and uploaded as the artifact
-`fuzz-failure-<target>`. The next night starts from the last passing night's corpus, so it is likely to fail
-again until the fix is merged. The nightly needs only the key's public half, `.github/fuzz-key.pem`, and
+`fuzz-failure-<target>`. The next night starts from the last passing night's corpus. It fails again if the
+failure came from a saved input; one found by random search may not recur, and a passing night then proposes
+its new inputs as usual, the bug still unfixed. Either way the Release workflow keeps refusing until the
+release commit carries that failure's fix record (CONTRIBUTING, "Releasing"): a later passing night doesn't
+fix it. The nightly needs only the key's public half, `.github/fuzz-key.pem`, and
 has no AWS access; only someone allowed `kms:Decrypt` on the key can read the artifact.
 
 What stays public: that a run failed, which target, and how long into the ten minutes. The fuzz targets are
@@ -323,9 +326,9 @@ That gives `fuzz-failure/fuzz.log`, the failing input under `fuzz-failure/failin
 inputs under `fuzz-failure/new-inputs/pkg/...`, each at its repository path, and the fix record under
 `fuzz-failure/fix-record/.github/fuzz-fixes/<run>-<target>`. Commit the failing input and the fix record, at
 those paths, with the fix: the record holds a random secret per failing input, and the nightly published only
-a hash of that secret and the input (its commitment). The Release workflow refuses to release while the latest
-nightly is red unless the commit carries a record that reproduces every commitment (CONTRIBUTING,
-"Releasing"); without the decrypted bundle, nobody can write one. A sealed file is encrypted, not
+a hash of that secret and the input (its commitment). The Release workflow refuses to release a commit unless,
+for every nightly failure of the last 100 nights, it carries a record that reproduces every commitment
+(CONTRIBUTING, "Releasing"); without the decrypted bundle, nobody can write one. A sealed file is encrypted, not
 signed: anyone can seal a file to the public key. That it came from the nightly rests on downloading it from
 that run.
 

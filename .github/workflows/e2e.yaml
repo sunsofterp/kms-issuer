@@ -54,7 +54,11 @@ jobs:
 
       - name: Install cert-manager (checksum-verified manifest)
         run: |
-          curl -sSLo cert-manager.yaml "https://github.com/cert-manager/cert-manager/releases/download/${CERT_MANAGER_VERSION}/cert-manager.yaml"
+          # GitHub's release download sometimes answers with an error page (seen:
+          # "618 jwt:expired"); --fail makes that an error, and the retries ride it
+          # out. The checksum still decides what is applied.
+          curl -sSL --fail --retry 5 --retry-delay 5 --retry-all-errors -o cert-manager.yaml \
+            "https://github.com/cert-manager/cert-manager/releases/download/${CERT_MANAGER_VERSION}/cert-manager.yaml"
           echo "${CERT_MANAGER_SHA256}  cert-manager.yaml" | sha256sum -c -
           kubectl apply -f cert-manager.yaml
           kubectl wait --for=condition=Available deployment --all -n cert-manager --timeout=180s

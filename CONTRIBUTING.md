@@ -75,11 +75,13 @@ Release only with the `Release` workflow (Actions, "Release", "Run workflow"): g
 higher than the latest release) and optionally the commit (default: `main`'s latest). Nothing is public
 unless its gates pass:
 
-1. It checks the version and that the commit is on `main`. If the latest nightly on `main` failed a target,
-   the commit must carry that failure's fix record (`.github/fuzz-fixes/<run>-<target>`, from the decrypted
-   bundle; README, "A nightly failure is private") and the failing inputs it names: their secrets and
-   contents must reproduce every commitment the nightly published. A red nightly with nothing to check
-   against (a timeout, a build failure) needs a passing `Fuzz` run, started by hand on `main`, first.
+1. It checks the version and that the commit is on `main`. For every nightly of the last 100 on `main` that
+   failed a target, the commit must carry that failure's fix record (`.github/fuzz-fixes/<run>-<target>`,
+   from the decrypted bundle; README, "A nightly failure is private") and the failing inputs it names: their
+   secrets and contents must reproduce every commitment that night published. A later passing night doesn't
+   count as a fix. A failure with nothing to check against (a timeout, a build failure) needs a later night
+   where that target passed; if there isn't one yet, run `Fuzz` by hand on `main` first. Releasing an older
+   commit is held to the same records, even for failures introduced after it.
 2. The gate runs `make test` and `make vulncheck` on that commit, with every input the nightly has saved
    added as a seed, committed or not, so the release passes every input the fuzzer has found.
 3. If the gate fails, its output is encrypted and attached to a draft release for the version (visible only
