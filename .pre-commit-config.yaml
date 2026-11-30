@@ -1,4 +1,8 @@
 default_stages: [pre-commit]
+# The prettier hook's Node. Left to the default, nodeenv picks the newest Node
+# release, a prerelease it can't parse, and every hook fails to install.
+default_language_version:
+  node: lts
 repos:
   - repo: https://github.com/pre-commit/mirrors-prettier
     rev: v2.2.1
@@ -17,6 +21,12 @@ repos:
         exclude: 'charts/.*/README\.md'
       - id: trailing-whitespace
         exclude: 'charts/.*/README\.md'
+  # Workflows: a file GitHub can't parse runs nothing, and says so only on the
+  # Actions tab. The same version as the Lint workflow's actionlint job.
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
   - repo: local
     hooks:
       - id: golangci-lint

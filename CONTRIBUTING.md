@@ -45,6 +45,17 @@ If you are adding a new file it should have a header like this:
 - [`helm-docs`](https://github.com/norwoodj/helm-docs) - for generating Helm chart documentation
 - [`kubectl`](https://kubernetes.io/docs/tasks/tools/install-kubectl/)
 
+## Hooks
+
+Install the hooks once per clone; until then, none of the checks in `.pre-commit-config.yaml` run:
+
+```console
+pre-commit install --hook-type pre-commit --hook-type pre-push
+```
+
+Before each commit they check YAML, lint the workflows (actionlint), run golangci-lint and regenerate the
+chart docs; before each push, `go fmt` and `make test`.
+
 ## Testing
 
 Run tests:

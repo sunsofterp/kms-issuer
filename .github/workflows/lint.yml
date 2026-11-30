@@ -26,3 +26,22 @@ jobs:
         uses: golangci/golangci-lint-action@1e7e51e771db61008b38414a730f564565cf7c20 # v9.2.0
         with:
           version: v2.15.0
+
+  # The workflows themselves. GitHub shows a workflow file it can't parse only as
+  # a failed run on the Actions tab, never as a pull request check, and the
+  # workflow then runs nothing. actionlint parses each file, checks it against
+  # GitHub's schema and expressions, and its run scripts with shellcheck
+  # (installed on the runner). Same version as the pre-commit hook.
+  actionlint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version-file: go.mod
+
+      - name: actionlint
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
