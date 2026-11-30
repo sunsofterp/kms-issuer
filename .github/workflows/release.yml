@@ -115,7 +115,8 @@ jobs:
       - name: Record the digest to pin
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
-        run: echo "Image digest (pin this in the chart's image.digest): ${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "Image digest (pin this in the chart's image.digest): ${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
 
   helm:
     needs: test
