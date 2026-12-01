@@ -268,47 +268,77 @@ jobs:
             report "0 new inputs."
             exit 0
           fi
-          if [ -n "${pr}" ]; then
-            git fetch --depth=1 origin "refs/heads/${branch}:refs/remotes/origin/${branch}"
-            git switch -c "${branch}" "origin/${branch}"
-          else
-            branch="fuzz/new-inputs-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-            git switch -c "${branch}"
-          fi
 
-          while IFS= read -r -d '' f; do
-            rel="${f#"${SRC}"/}"
-            if ! [[ "${rel}" =~ ${name_re} ]] || [ -L "${f}" ] || [ ! -f "${f}" ] \
-              || [ "$(head -n 1 "${f}")" != "go test fuzz v1" ] \
-              || [ "$(sha256sum < "${f}" | cut -c 1-16)" != "${rel##*/}" ] \
-              || [ ! -d "$(echo "${rel}" | cut -d / -f 1-2)" ]; then
-              echo "::error::Not a fuzz input: ${rel}"
-              exit 1
-            fi
-            if [ ! -e "${rel}" ]; then
-              mkdir -p "$(dirname "${rel}")"
-              cp "${f}" "${rel}"
-            fi
-          done < <(find "${SRC}" -mindepth 1 ! -type d -print0)
-
-          git add -A -- pkg
-          # Only new files, each at an input's path.
-          if git diff --cached --name-only --diff-filter=a | grep -q . \
-            || git diff --cached --name-only | grep -Ev "${name_re}"; then
-            echo "::error::Staged something other than new fuzz inputs"
+          # The checkout's hooks are git's samples only: nothing from the
+          # artifacts may have landed there to run with this job's token.
+          if find .git/hooks -type f ! -name '*.sample' | grep -q .; then
+            echo "::error::Unexpected files in .git/hooks"
             exit 1
           fi
-          counts="$(git diff --cached --name-only | cut -d / -f 5 | sort | uniq -c | awk '{print "- " $2 ": " $1}')"
-          if [ -z "${counts}" ]; then
-            report "0 new inputs (all already in this pull request)."
-            exit 0
-          fi
-
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          printf 'Fuzz: add the new inputs from %s\n\n%s\n' "${RUN_URL}" "${counts}" > "${RUNNER_TEMP}/message"
-          git commit -q -F "${RUNNER_TEMP}/message"
-          git push -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
+          # The default branch as it is now, not as this run started: inputs
+          # merged meanwhile aren't new.
+          git fetch -q --depth=1 origin "refs/heads/${BASE}:refs/remotes/origin/${BASE}"
+
+          # Validates every artifact file and stages the ones neither on the
+          # branch checked out nor on the default branch; sets counts.
+          stage() {
+            while IFS= read -r -d '' f; do
+              rel="${f#"${SRC}"/}"
+              if ! [[ "${rel}" =~ ${name_re} ]] || [ -L "${f}" ] || [ ! -f "${f}" ] \
+                || [ "$(head -n 1 "${f}")" != "go test fuzz v1" ] \
+                || [ "$(sha256sum < "${f}" | cut -c 1-16)" != "${rel##*/}" ] \
+                || [ ! -d "$(echo "${rel}" | cut -d / -f 1-2)" ]; then
+                echo "::error::Not a fuzz input: ${rel}"
+                exit 1
+              fi
+              if [ ! -e "${rel}" ] && ! git cat-file -e "origin/${BASE}:${rel}" 2> /dev/null; then
+                mkdir -p "$(dirname "${rel}")"
+                cp "${f}" "${rel}"
+              fi
+            done < <(find "${SRC}" -mindepth 1 ! -type d -print0)
+            git add -A -- pkg
+            # Only new files, each at an input's path.
+            if git diff --cached --name-only --diff-filter=a | grep -q . \
+              || git diff --cached --name-only | grep -Ev "${name_re}"; then
+              echo "::error::Staged something other than new fuzz inputs"
+              exit 1
+            fi
+            counts="$(git diff --cached --name-only | cut -d / -f 5 | sort | uniq -c | awk '{print "- " $2 ": " $1}')"
+          }
+
+          # Onto the open pull request's branch as it is on GitHub now; on a
+          # rejected push (someone pushed to it meanwhile), again from the
+          # newer branch, up to three times.
+          checkout_branch() {
+            git fetch -q --depth=1 origin "+refs/heads/${branch}:refs/remotes/origin/${branch}"
+            git switch -q -C "${branch}" "origin/${branch}"
+          }
+          if [ -n "${pr}" ]; then
+            checkout_branch
+          else
+            branch="fuzz/new-inputs-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            git switch -q -c "${branch}"
+          fi
+          for attempt in 1 2 3; do
+            stage
+            if [ -z "${counts}" ]; then
+              report "0 new inputs (all already in this pull request)."
+              exit 0
+            fi
+            printf 'Fuzz: add the new inputs from %s\n\n%s\n' "${RUN_URL}" "${counts}" > "${RUNNER_TEMP}/message"
+            git commit -q -F "${RUNNER_TEMP}/message"
+            if git push -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"; then
+              break
+            fi
+            if [ "${attempt}" = 3 ] || [ -z "${pr}" ]; then
+              echo "::error::Could not push to ${branch}"
+              exit 1
+            fi
+            echo "The push to ${branch} was rejected (it changed meanwhile); again from its new state"
+            checkout_branch
+          done
           if [ -z "${pr}" ]; then
             pr="$(gh pr create --repo "${GITHUB_REPOSITORY}" --base "${BASE}" --head "${branch}" \
               --title "Fuzz: new inputs to keep as cases" \
