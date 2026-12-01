@@ -1,0 +1,10 @@
+go test fuzz v1
+string("0")
+string("𐄇𐖇𐄐𐄇𐄇𐄖𐖇𐐇𐄇𐄐𐐇𐄐𐄇𐄐𐄇𐄖𐄐𐄇𐄇𐄖𐖇𐐇𐄇𐄐𐖇𐐇\U00019116")
+string("0")
+string("0")
+bool(false)
+bool(true)
+int64(2592019)
+string("0")
+int64(8575)

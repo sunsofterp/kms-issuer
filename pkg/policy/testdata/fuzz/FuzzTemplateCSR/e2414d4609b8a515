@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("0")
+[]byte("0")
+byte('C')
+[]byte("\xe2\u2006\u2006\u2006")
+bool(true)

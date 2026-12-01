@@ -1,0 +1,10 @@
+go test fuzz v1
+string("0")
+string("δīӕƈގۂƒƗ禒Ӓʩ˯ؤ齮ғ˟˺͚و֡ƖޝҎܹӓ̪ˑ˝Ǟֿƃ͟Ɣȭݒƈѵ՝Ւц䝁ƐܠֻȞ۟ٿ秘ڬΗνȤδīӕƵۃɷ鐀ݯȂ紒묭䝁")
+string("0")
+string("")
+bool(false)
+bool(true)
+int64(2591914)
+string("0")
+int64(8680)

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("\xc80փ0\xad\xfe\xe400")

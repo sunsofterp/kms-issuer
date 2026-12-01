@@ -1,0 +1,10 @@
+go test fuzz v1
+string("0")
+string("響響ﰩﰩ")
+string("0")
+string("")
+bool(true)
+bool(false)
+int64(2592155)
+string("0")
+int64(8639)

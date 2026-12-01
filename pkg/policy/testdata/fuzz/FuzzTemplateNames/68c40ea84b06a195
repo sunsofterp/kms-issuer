@@ -1,0 +1,10 @@
+go test fuzz v1
+string("0")
+string("𐄇𐖇𐄐𐄇𐄇𐄖𐖇𐐇𐄇𐄐𐐇𐄐𐐇𐄐𐄇𐄐𐄇𐄇𐄐𐄇𐄖𐖇𐐇")
+string("0")
+string("0")
+bool(false)
+bool(false)
+int64(2592088)
+string("0")
+int64(8584)

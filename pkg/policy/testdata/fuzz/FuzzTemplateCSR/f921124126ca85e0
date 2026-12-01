@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("0\xf8\xeem\xd1\x19\x06\x03010\x00Z201800800709271929")
+[]byte("0\x140\x120000000000000800C0")
+byte('\u009e')
+[]byte("0")
+bool(false)

@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("1$08BC")
+[]byte("70")
+byte('\x00')
+[]byte("")
+bool(false)

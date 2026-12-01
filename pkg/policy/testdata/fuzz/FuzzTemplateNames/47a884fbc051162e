@@ -1,0 +1,10 @@
+go test fuzz v1
+string("0")
+string("\"\"\"\"\"\"\"\"\"\xff\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"")
+string("")
+string("")
+bool(true)
+bool(true)
+int64(2592176)
+string("0")
+int64(8665)

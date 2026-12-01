@@ -1,0 +1,2 @@
+go test fuzz v1
+string("\xf2\xae\x9aۤķډńڥўոظЋčŷ֤\fϺő˸\f\fŀ۶ؑ\fϙ˭ʞʨǼȅ\uf8ceӌʘ͓Ɋ")

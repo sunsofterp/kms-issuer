@@ -1,0 +1,10 @@
+go test fuzz v1
+string("0")
+string("\xeb\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t")
+string("0")
+string("0")
+bool(false)
+bool(false)
+int64(7862502)
+string("0")
+int64(8597)

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("\x00\x80A𢫳\x91\x91A𢫳𠫢𠫚𑑑𢫳𠫢𠫚\xf4𢫈\x81\x9a")

@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("F\x1d000")
+[]byte("B")
+byte('&')
+[]byte("")
+bool(false)
