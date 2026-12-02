@@ -1,0 +1,10 @@
+go test fuzz v1
+string("0")
+string("0")
+string("0")
+string("//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA@")
+bool(false)
+bool(true)
+int64(2592066)
+string("0")
+int64(8634)

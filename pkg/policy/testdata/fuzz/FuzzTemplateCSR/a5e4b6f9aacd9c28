@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("0\x131\x110\x0f\x06\x03000\x1e\x0400000000")
+[]byte("0")
+byte('1')
+[]byte("")
+bool(true)

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("\u05ce\u0590\u05fe\u05fe\u03a2\u0083\u05ce\u009d")

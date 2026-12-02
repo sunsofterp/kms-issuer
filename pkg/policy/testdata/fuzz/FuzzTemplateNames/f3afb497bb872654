@@ -1,0 +1,10 @@
+go test fuzz v1
+string("")
+string("00000000\xad\xad\xad\xad\xad\xad\xad\xad")
+string("")
+string("")
+bool(false)
+bool(false)
+int64(2592000)
+string("0")
+int64(8760)

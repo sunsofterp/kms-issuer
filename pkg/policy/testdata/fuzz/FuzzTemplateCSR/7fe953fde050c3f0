@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("000000000000")
+[]byte("10'")
+byte('P')
+[]byte("0")
+bool(false)

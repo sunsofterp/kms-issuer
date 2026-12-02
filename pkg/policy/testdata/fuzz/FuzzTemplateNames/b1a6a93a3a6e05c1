@@ -1,0 +1,10 @@
+go test fuzz v1
+string("")
+string("0000000000000000000000000000000000000000.00000000000000000000000000000000000000000000000000000.eXAmple.internAl")
+string("")
+string("")
+bool(false)
+bool(false)
+int64(2592021)
+string("server auth")
+int64(8774)

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("𠫀𠫀\U00109040\U00109040")

@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("01Y0\"#.#\x04$20a#1x1+9l!z&0A2\" a")
+[]byte("0#BYa8YxaZ02e1XZ")
+byte('2')
+[]byte("0")
+bool(false)

@@ -1,0 +1,354 @@
+name: Fuzz
+
+# Nightly fuzzing of the signing policy and intermediate validation. Pull requests
+# run only the fuzz targets' seeds and committed inputs (in `make test`); fuzzing
+# is random and would fail pull requests for code they don't touch.
+#
+# A passing night: every input the fuzzer found new (one that reached code no
+# earlier input did) and that is not committed yet is replayed as a test, then
+# uploaded, and the last job commits them under <package>/testdata/fuzz/<target>/
+# in one pull request, so that every `go test` replays them from then on. Each
+# night comments its count on that pull request, zero included: counts that stay
+# near zero mean the fuzzer is running out of new cases.
+#
+# A failing night: this repository, its logs and artifacts are public, and a
+# failure on main may mean the latest release has the same bug, a recipe for
+# getting something past its signing policy. What this protects is released
+# versions; the saved corpus itself is public, and a change on main that makes a
+# saved input fail is public at once, by design (README, "A nightly failure is
+# private"). So Go's output never reaches the log, the night's corpus is
+# dropped (not saved to the cache), and no pull request is opened. The output,
+# the failing input and that night's new inputs are encrypted to the KMS key
+# whose public key is .github/fuzz-key.pem and uploaded as an artifact; the log
+# says only which target failed. Only those allowed kms:Decrypt on the key can
+# read it. Not every failure is a vulnerability: one that is gets fixed in a
+# private security advisory and released at once, anything else in an ordinary
+# pull request (README, "A nightly failure is private").
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    # A job past this ends cancelled, not failed: nothing is sealed, uploaded or
+    # saved, and the plain log goes with the runner.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { package: ./pkg/policy, target: FuzzTemplateNames }
+          - { package: ./pkg/policy, target: FuzzTemplateCSR }
+          - { package: ./pkg/kmsca, target: FuzzValidateIntermediate }
+          - { package: ./pkg/kmsca, target: FuzzValidConstraintDomain }
+    env:
+      PACKAGE: ${{ matrix.package }}
+      TARGET: ${{ matrix.target }}
+      # A cache of its own, so the corpus the fuzzer builds (under fuzz/) can be
+      # kept between runs.
+      GOCACHE: ${{ github.workspace }}/../gocache
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # Each run starts from the corpus the last passing one saved, for the same
+      # fuzz tests: a changed target signature makes old entries unparseable.
+      - name: Restore the corpus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GOCACHE }}/fuzz
+          key: fuzz-${{ matrix.target }}-${{ hashFiles('pkg/**/*_fuzz_test.go') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-${{ matrix.target }}-${{ hashFiles('pkg/**/*_fuzz_test.go') }}-
+
+      # The output goes to a file: a failure message quotes the input. Go spends
+      # up to a minute minimizing each new input by default, which idles the CSR
+      # target about half the time (review #13); 5 seconds still shortens a
+      # failing input.
+      - name: Fuzz for 10 minutes
+        id: fuzz
+        run: |
+          if go test -run='^$' -fuzz="^${TARGET}\$" -fuzztime=10m -fuzzminimizetime=5s "${PACKAGE}" > "${RUNNER_TEMP}/fuzz.log" 2>&1; then
+            tail -n 3 "${RUNNER_TEMP}/fuzz.log"
+            exit 0
+          fi
+          echo "::error::${TARGET} failed. Its output and any failing input are not printed; the next steps encrypt them into the artifact fuzz-failure-${TARGET} (README, \"A nightly failure is private\")."
+          exit 1
+
+      # The corpus Go keeps under $GOCACHE/fuzz/<import path>/<target>/, less
+      # what is committed already, laid out as the repository's paths. Go names
+      # each input by its SHA-256, so the same input has the same name in both.
+      - name: Collect the new inputs
+        if: always()
+        env:
+          FUZZ_OUTCOME: ${{ steps.fuzz.outcome }}
+        run: |
+          dest="${RUNNER_TEMP}/new-inputs/${PACKAGE#./}/testdata/fuzz/${TARGET}"
+          mkdir -p "${dest}"
+          shopt -s nullglob
+          for f in "${GOCACHE}/fuzz/$(go list -f '{{.ImportPath}}' "${PACKAGE}")/${TARGET}"/*; do
+            committed="${PACKAGE#./}/testdata/fuzz/${TARGET}/${f##*/}"
+            if [ ! -e "${committed}" ]; then cp "${f}" "${dest}/"; fi
+          done
+          if [ "${FUZZ_OUTCOME}" = success ]; then
+            echo "${TARGET}: $(find "${dest}" -type f | wc -l) new inputs not committed yet" | tee -a "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      # Each new input as a seed, the way every `go test` will run it once
+      # committed. Fuzzing skips a cache entry it can't parse; `go test` fails on
+      # one in testdata. (The cache key carries the fuzz tests' hash, so a changed
+      # target signature starts a fresh corpus.) A failure here fails the night,
+      # privately: the output joins fuzz.log and the copies stay for the sealed
+      # bundle.
+      - name: Replay the new inputs as tests
+        if: success()
+        run: |
+          shopt -s nullglob
+          inputs=("${RUNNER_TEMP}/new-inputs/${PACKAGE#./}/testdata/fuzz/${TARGET}"/*)
+          if [ "${#inputs[@]}" -eq 0 ]; then exit 0; fi
+          dir="${PACKAGE#./}/testdata/fuzz/${TARGET}"
+          mkdir -p "${dir}"
+          cp "${inputs[@]}" "${dir}/"
+          if ! go test -count=1 -run="^${TARGET}\$" "${PACKAGE}" >> "${RUNNER_TEMP}/fuzz.log" 2>&1; then
+            echo "::error::${TARGET}: a new input fails as a test. The output is not printed; the next steps encrypt it into the artifact fuzz-failure-${TARGET}."
+            exit 1
+          fi
+          git ls-files -z --others --exclude-standard -- "${dir}" | xargs -0 rm --
+          echo "Replayed ${#inputs[@]} new inputs: pass"
+
+      # Only after a pass: a failing night's corpus is dropped.
+      - name: Save the corpus
+        if: success()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GOCACHE }}/fuzz
+          # The attempt too, so a re-run saves what it adds (a cache key is written once).
+          key: fuzz-${{ matrix.target }}-${{ hashFiles('pkg/**/*_fuzz_test.go') }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload the new inputs
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: new-inputs-${{ matrix.target }}
+          path: ${{ runner.temp }}/new-inputs/
+          if-no-files-found: ignore
+
+      # Go writes a failing input to <package>/testdata/fuzz/<target>/, beside
+      # the committed ones: it is the file git doesn't know. It, the log and the
+      # night's new inputs go into one archive, encrypted with no AWS access:
+      # only the public key is needed.
+      #
+      # For each failing input, a commitment is published: the SHA-256 of a
+      # random secret, a newline, and the input. It says nothing about the
+      # input. The secret goes into the archive, in a fix record ready to commit
+      # at .github/fuzz-fixes/<run>-<target> ("<path> <secret>" per input). The
+      # fix commits the input and that record, and the Release gate checks that
+      # they reproduce every commitment of each failing nightly
+      # (CONTRIBUTING, "Releasing").
+      - name: Encrypt the output and failing input
+        id: seal
+        if: failure()
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/fuzz-failure"
+          record="${out}/fix-record/.github/fuzz-fixes/${GITHUB_RUN_ID}-${TARGET}"
+          mkdir -p "${out}/failing" "${out}/new-inputs" "$(dirname "${record}")"
+          cp "${RUNNER_TEMP}/fuzz.log" "${out}/"
+          : > "${RUNNER_TEMP}/commitments"
+          while IFS= read -r -d '' f; do
+            cp --parents "${f}" "${out}/failing/"
+            secret="$(openssl rand -hex 32)"
+            { printf '%s\n' "${secret}"; cat "${f}"; } | sha256sum | cut -d ' ' -f 1 >> "${RUNNER_TEMP}/commitments"
+            printf '%s %s\n' "${f}" "${secret}" >> "${record}"
+          done < <(git ls-files -z --others --exclude-standard -- pkg)
+          if [ -d "${RUNNER_TEMP}/new-inputs" ]; then cp -r "${RUNNER_TEMP}/new-inputs/." "${out}/new-inputs/"; fi
+          tar -czf "${RUNNER_TEMP}/fuzz.tar.gz" -C "${RUNNER_TEMP}" fuzz-failure
+          go run ./hack/fuzzseal seal -in "${RUNNER_TEMP}/fuzz.tar.gz" -out "${RUNNER_TEMP}/fuzz.sealed"
+          rm -r "${RUNNER_TEMP}/fuzz.tar.gz" "${out}"
+          echo "${TARGET}: $(wc -l < "${RUNNER_TEMP}/commitments") failing inputs committed to" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      # Public: hashes that reveal nothing until the fix reveals the secrets.
+      - name: Upload the commitments
+        if: failure() && steps.seal.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-failure-commitments-${{ matrix.target }}
+          path: ${{ runner.temp }}/commitments
+          if-no-files-found: error
+
+      - name: Upload the encrypted output
+        if: failure() && steps.seal.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-failure-${{ matrix.target }}
+          path: ${{ runner.temp }}/fuzz.sealed
+          if-no-files-found: error
+
+  # Only after every target passed. Its own job, so that fuzzing (which runs the
+  # repository's code) never holds a token that can write. This one runs no
+  # repository code. It treats the artifacts as untrusted data: it takes only
+  # files at <package>/testdata/fuzz/<target>/<name>, each a regular file in Go's
+  # corpus format whose name is the first 16 hex digits of its SHA-256 (as Go names
+  # them), adds only new files, and stops on anything else.
+  #
+  # Its pull request is the open one this job opened: from github-actions, on a
+  # branch of this repository named fuzz/new-inputs-*. Anyone's pull request with
+  # a branch of that name, from a fork for instance, is ignored.
+  #
+  # GitHub runs no workflow on a pull request opened or pushed with this job's
+  # token, so the pull request shows no checks; every input in it has just been
+  # fuzzed and replayed as a test by the fuzz job. Close and reopen it to run CI.
+  # An input deleted from its branch, or in one closed without merging, is
+  # proposed again by the next passing night, while the corpus cache still holds
+  # it.
+  add-new-inputs:
+    name: Commit the new inputs
+    needs: fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the new inputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: new-inputs-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/new-inputs
+
+      - name: Commit them in the open pull request, or a new one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SRC: ${{ runner.temp }}/new-inputs
+          BASE: ${{ github.event.repository.default_branch }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          name_re='^pkg/[a-z0-9]+/testdata/fuzz/Fuzz[A-Za-z0-9]+/[0-9a-f]{16}$'
+
+          # This job's open pull request, if there is one: "<number> <branch>".
+          open="$(gh pr list --repo "${GITHUB_REPOSITORY}" --state open --base "${BASE}" --limit 200 \
+            --json number,headRefName,isCrossRepository,author \
+            --jq '[.[] | select((.isCrossRepository | not) and .author.login == "app/github-actions" and (.headRefName | startswith("fuzz/new-inputs-")))][0] // empty | "\(.number) \(.headRefName)"')"
+          pr="${open%% *}"
+          branch="${open#* }"
+
+          # Every night's count goes on the open pull request, zero included.
+          report() {
+            echo "$1" | tee -a "${GITHUB_STEP_SUMMARY}"
+            if [ -n "${pr}" ]; then
+              gh pr comment "${pr}" --repo "${GITHUB_REPOSITORY}" --body "$(printf '%s: %s' "${RUN_URL}" "$1")"
+            fi
+          }
+
+          if [ ! -d "${SRC}" ]; then
+            report "0 new inputs."
+            exit 0
+          fi
+
+          # Nothing from the artifacts may run with this job's token: the
+          # checkout's hooks are git's samples only (any other entry, of any
+          # type, links included), and no setting points git at a program.
+          if find .git/hooks -mindepth 1 ! \( -type f -name '*.sample' \) | grep -q .; then
+            echo "::error::Unexpected entries in .git/hooks"
+            exit 1
+          fi
+          if git config --local --get-regexp '^core\.(hookspath|fsmonitor|sshcommand|pager|editor)$|^(credential|diff|filter|merge)\.' | grep -q .; then
+            echo "::error::The checkout's git configuration names a program"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # The default branch as it is now, not as this run started: inputs
+          # merged meanwhile aren't new. Forced (+): the checkout already holds
+          # the older one, and the shallow fetch can't show the new one
+          # descends from it.
+          git fetch -q --depth=1 origin "+refs/heads/${BASE}:refs/remotes/origin/${BASE}"
+
+          # Validates every artifact file and stages the ones neither on the
+          # branch checked out nor on the default branch; sets counts.
+          stage() {
+            while IFS= read -r -d '' f; do
+              rel="${f#"${SRC}"/}"
+              if ! [[ "${rel}" =~ ${name_re} ]] || [ -L "${f}" ] || [ ! -f "${f}" ] \
+                || [ "$(head -n 1 "${f}")" != "go test fuzz v1" ] \
+                || [ "$(sha256sum < "${f}" | cut -c 1-16)" != "${rel##*/}" ] \
+                || [ ! -d "$(echo "${rel}" | cut -d / -f 1-2)" ]; then
+                echo "::error::Not a fuzz input: ${rel}"
+                exit 1
+              fi
+              if [ ! -e "${rel}" ] && ! git cat-file -e "origin/${BASE}:${rel}" 2> /dev/null; then
+                mkdir -p "$(dirname "${rel}")"
+                cp "${f}" "${rel}"
+              fi
+            done < <(find "${SRC}" -mindepth 1 ! -type d -print0)
+            git add -A -- pkg
+            # Only new files, each at an input's path.
+            if git diff --cached --name-only --diff-filter=a | grep -q . \
+              || git diff --cached --name-only | grep -Ev "${name_re}"; then
+              echo "::error::Staged something other than new fuzz inputs"
+              exit 1
+            fi
+            counts="$(git diff --cached --name-only | cut -d / -f 5 | sort | uniq -c | awk '{print "- " $2 ": " $1}')"
+          }
+
+          # Onto the open pull request's branch as it is on GitHub now; on a
+          # rejected push (someone pushed to it meanwhile), again from the
+          # newer branch, up to three times.
+          checkout_branch() {
+            git fetch -q --depth=1 origin "+refs/heads/${branch}:refs/remotes/origin/${branch}"
+            git switch -q -C "${branch}" "origin/${branch}"
+          }
+          if [ -n "${pr}" ]; then
+            checkout_branch
+          else
+            branch="fuzz/new-inputs-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            git switch -q -c "${branch}"
+          fi
+          for attempt in 1 2 3; do
+            stage
+            if [ -z "${counts}" ]; then
+              report "0 new inputs (all already in this pull request)."
+              exit 0
+            fi
+            printf 'Fuzz: add the new inputs from %s\n\n%s\n' "${RUN_URL}" "${counts}" > "${RUNNER_TEMP}/message"
+            git commit -q -F "${RUNNER_TEMP}/message"
+            if git push -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"; then
+              break
+            fi
+            if [ "${attempt}" = 3 ] || [ -z "${pr}" ]; then
+              echo "::error::Could not push to ${branch}"
+              exit 1
+            fi
+            echo "The push to ${branch} was rejected (it changed meanwhile); again from its new state"
+            checkout_branch
+          done
+          if [ -z "${pr}" ]; then
+            pr="$(gh pr create --repo "${GITHUB_REPOSITORY}" --base "${BASE}" --head "${branch}" \
+              --title "Fuzz: new inputs to keep as cases" \
+              --body "The nightly fuzz run found inputs that reach code no committed input reaches. This commits them under each target's testdata/fuzz directory, so every go test replays them and a change that makes one fail fails its pull request. Each was fuzzed and replayed as a test in the run that found it. While this pull request is open, every passing night adds its new inputs and comments its count, zero included: counts that stay near zero mean the fuzzer is finding little that is new. GitHub runs no checks on a pull request a workflow opened or pushed to: close and reopen it to run CI.")"
+          fi
+          report "$(printf 'new inputs:\n%s' "${counts}")"

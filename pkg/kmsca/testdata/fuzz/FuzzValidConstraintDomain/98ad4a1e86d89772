@@ -1,0 +1,2 @@
+go test fuzz v1
+string("\u05ed\u05fb\u05c8\u0089\uec8d")

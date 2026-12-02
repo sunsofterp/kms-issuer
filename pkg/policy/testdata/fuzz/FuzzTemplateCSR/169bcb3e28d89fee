@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("")
+[]byte("0\x040000")
+byte('u')
+[]byte("")
+bool(false)

@@ -1,0 +1,10 @@
+go test fuzz v1
+string("00000000Ǣ00000000\xb600000000")
+string("0")
+string("0")
+string("")
+bool(true)
+bool(false)
+int64(2592046)
+string("")
+int64(8778)

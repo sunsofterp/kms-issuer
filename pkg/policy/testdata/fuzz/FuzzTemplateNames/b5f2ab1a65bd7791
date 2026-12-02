@@ -1,0 +1,10 @@
+go test fuzz v1
+string("a.example.internal")
+string("a.example.inte\x7fnal")
+string("Y\x12\xbf\x98\x14]\x90\x1a")
+string("")
+bool(false)
+bool(true)
+int64(2592000)
+string("$")
+int64(8644)

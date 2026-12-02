@@ -25,3 +25,8 @@ testbin/*
 *~
 .vscode
 ct_previous*
+
+# A decrypted nightly fuzz failure (README, "A nightly failure is private"): never commit.
+fuzz.sealed
+fuzz.tar.gz
+fuzz-failure/

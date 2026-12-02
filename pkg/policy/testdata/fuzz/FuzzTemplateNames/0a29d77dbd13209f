@@ -1,0 +1,10 @@
+go test fuzz v1
+string("abaaaaaabaaabaabacaaabaabbbaaabaaaaabcbaaabaxbaaaaaaaaaaa0aaaaaac")
+string("2Z072011b90709281789122012802102710CZ27C0a7207.eXample.internal,7.example.internal")
+string("")
+string("")
+bool(false)
+bool(false)
+int64(2592000)
+string("")
+int64(8760)

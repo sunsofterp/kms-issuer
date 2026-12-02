@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("A\xab\x1b")
+[]byte("\x91J\x86t\xc9")
+byte('\x14')
+[]byte("0")
+bool(false)

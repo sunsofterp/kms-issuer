@@ -1,0 +1,10 @@
+go test fuzz v1
+string("0")
+string("\xf2\x83\x86\xf1\xbc\xbc\xe0")
+string("0")
+string("0")
+bool(false)
+bool(true)
+int64(2592000)
+string("0")
+int64(8915)

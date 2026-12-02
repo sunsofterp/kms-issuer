@@ -1,0 +1,10 @@
+go test fuzz v1
+string("")
+string("0")
+string("0000000000000000000000000000000000000000000000000000000000000000")
+string("\x80")
+bool(true)
+bool(true)
+int64(2591961)
+string("0")
+int64(8760)

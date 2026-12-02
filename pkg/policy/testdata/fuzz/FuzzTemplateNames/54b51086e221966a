@@ -1,0 +1,10 @@
+go test fuzz v1
+string("\U000786aa\U000786aa\U0005a6aa\U000457df")
+string("0")
+string("0")
+string("0")
+bool(true)
+bool(false)
+int64(2592098)
+string("0")
+int64(8795)

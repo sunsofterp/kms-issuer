@@ -1,0 +1,10 @@
+go test fuzz v1
+string("0")
+string("᳘\xed\x8d\xc4\xe0\xb6\xdc蕻")
+string("0")
+string("")
+bool(true)
+bool(false)
+int64(7862466)
+string("0")
+int64(8778)

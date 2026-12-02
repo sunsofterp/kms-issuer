@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("0\x1d1\x1b0\x19\x06\x03X\"2A\x121$1x87'1CC0AZ0A2a9")
+[]byte("0\x141\x1290,xaCxCAx!n7C8Aa0")
+byte('&')
+[]byte("")
+bool(false)

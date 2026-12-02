@@ -1,0 +1,10 @@
+go test fuzz v1
+string("ƞAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+string("eXAmple.internAl")
+string("0")
+string("%")
+bool(true)
+bool(false)
+int64(2592058)
+string("0")
+int64(8891)

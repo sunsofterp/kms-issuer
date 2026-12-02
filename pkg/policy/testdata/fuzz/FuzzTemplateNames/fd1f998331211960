@@ -1,0 +1,10 @@
+go test fuzz v1
+string("0")
+string("\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\v\xa6")
+string("")
+string("")
+bool(true)
+bool(true)
+int64(2592033)
+string("0")
+int64(8760)
