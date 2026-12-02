@@ -101,7 +101,8 @@ its failed jobs.
 
 ## Repository rules
 
-Two rulesets (Settings, Rules) hold this together; they are set by hand, so they are recorded here:
+Three rulesets (Settings, Rules) and one environment hold this together; they are set by hand, so they are
+recorded here:
 
 - `main: pull requests with passing checks` (the default branch): no deletion, no force push, changes only
   through a pull request, and these checks must pass: `lint`, `actionlint`, `test-build`, `e2e`,
@@ -109,3 +110,10 @@ Two rulesets (Settings, Rules) hold this together; they are set by hand, so they
   `sunsofterp-reviewer` app). No approvals are required, and nobody can bypass it.
 - `version tags: never moved or deleted` (`refs/tags/v*`): a version tag can't be updated, force-moved or
   deleted, so the commit `Release` gated is the one the tag names. Nobody can bypass it.
+- `version tags: created only by Release` (`refs/tags/v*`): only a deploy key can create a version tag. The
+  repository has one deploy key, `Release tag job (environment release)`, with write access; its private half
+  is the secret `RELEASE_TAG_KEY` of the `release` environment, whose deployment branch policy allows only
+  `main`. So `Release`'s tag job, running `main`'s workflow, is the one thing that can create a version tag; a
+  tag pushed by hand, or by a workflow on any other branch, is refused before `Release build` is involved. To
+  replace the key, add a new write deploy key, set the secret to its private half, and remove the old key;
+  nothing else needs the private half, so it isn't kept anywhere else.
