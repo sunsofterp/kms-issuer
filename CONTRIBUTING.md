@@ -72,16 +72,17 @@ new cases; what it finds goes under `testdata/fuzz` once its pull request is mer
 replays the rest.
 
 Release only with the `Release` workflow (Actions, "Release", "Run workflow"): give the version (`vX.Y.Z`,
-higher than the latest release) and optionally the commit (default: `main`'s latest). Nothing is public
-unless its gates pass:
+higher than the latest release and every `vX.Y.Z` tag, upstream's included) and optionally the commit
+(default: `main`'s latest). Nothing is public unless its gates pass:
 
 1. It checks the version and that the commit is on `main`. For every nightly of the last 100 on `main` that
    failed a target, the commit must carry that failure's fix record (`.github/fuzz-fixes/<run>-<target>`,
    from the decrypted bundle; README, "A nightly failure is private") and the failing inputs it names: their
    secrets and contents must reproduce every commitment that night published. A later passing night doesn't
    count as a fix. A failure with nothing to check against (a timeout, a build failure) needs a later night
-   where that target passed; if there isn't one yet, run `Fuzz` by hand on `main` first. Releasing an older
-   commit is held to the same records, even for failures introduced after it.
+   where that target passed at the commit being released; if there isn't one yet, run `Fuzz` by hand on
+   `main` at that commit first. Every attempt of a night counts: a re-run that passes doesn't hide a failed
+   one. Releasing an older commit is held to the same records, even for failures introduced after it.
 2. The gate runs `make test` and `make vulncheck` on that commit, with every input the nightly has saved
    added as a seed, committed or not, so the release passes every input the fuzzer has found.
 3. If the gate fails, its output is encrypted and attached to a draft release for the version (visible only
@@ -90,8 +91,21 @@ unless its gates pass:
    `Release` again.
 4. If it passes, it tags the commit, creates a draft release with generated notes, and starts `Release build`
    at the tag, which builds and signs `kms-ca`, the image and the chart, attaches them and publishes the
-   release. The tag is public from this step; the release follows when the build finishes.
+   release. The tag is public from this step; the release follows when the build finishes. A re-run of a
+   `Release` run stops before this step: its check job isn't run again, so start a new run instead.
 
 `Release build` refuses to run unless the `Release` run it is given passed its gates, on `main`'s workflow,
-for exactly that version and commit, so a tag pushed by hand can't skip them. If it fails after the gates
-(a registry or signing outage), re-run its failed jobs.
+for exactly that version and commit, and both that workflow's commit and the tagged commit are on `main`,
+so a tag pushed by hand can't skip them. If it fails after the gates (a registry or signing outage), re-run
+its failed jobs.
+
+## Repository rules
+
+Two rulesets (Settings, Rules) hold this together; they are set by hand, so they are recorded here:
+
+- `main: pull requests with passing checks` (the default branch): no deletion, no force push, changes only
+  through a pull request, and these checks must pass: `lint`, `actionlint`, `test-build`, `e2e`,
+  `test-helm-chart`, `helm-docs` (each from GitHub Actions) and `claude-code-review` (from the
+  `sunsofterp-reviewer` app). No approvals are required, and nobody can bypass it.
+- `version tags: never moved or deleted` (`refs/tags/v*`): a version tag can't be updated, force-moved or
+  deleted, so the commit `Release` gated is the one the tag names. Nobody can bypass it.

@@ -4,8 +4,9 @@ run-name: Release ${{ inputs.version }}
 # The one way to release (CONTRIBUTING, "Releasing"). Run it by hand with the
 # version and the commit. Nothing becomes public unless the gates pass:
 #
-# 1. check: the version is new and higher than the latest release, and the commit
-#    is on the default branch;
+# 1. check: the version is new and higher than the latest release and every
+#    version tag, the commit is on the default branch, and every nightly failure
+#    is fixed in it;
 # 2. gate (read-only token, runs the repository's code): make test, make
 #    vulncheck, and every input the nightly has saved, replayed as a test: the
 #    released code passes every input the fuzzer has found, committed or not;
@@ -72,12 +73,15 @@ jobs:
             echo "::error::A release (or draft) ${VERSION} exists already; delete the draft to retry"
             exit 1
           fi
-          # No release yet (404): nothing to be higher than.
+          # Higher than every vMAJOR.MINOR.PATCH tag, released or not (upstream's
+          # included), and than the latest release. No release yet (404): only
+          # the tags.
           if ! latest="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name 2> /dev/null)"; then
             latest=""
           fi
-          if [ -n "${latest}" ] && [ "$(printf '%s\n%s\n' "${latest}" "${VERSION}" | sort -V | tail -n 1)" != "${VERSION}" ]; then
-            echo "::error::${VERSION} is not higher than the latest release, ${latest}"
+          highest="$({ echo "${latest}"; git tag -l 'v*'; } | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
+          if [ -n "${highest}" ] && [ "$(printf '%s\n%s\n' "${highest}" "${VERSION}" | sort -V | tail -n 1)" != "${VERSION}" ]; then
+            echo "::error::${VERSION} is not higher than ${highest}, the highest version tagged or released"
             exit 1
           fi
           sha="$(git rev-parse --verify "${COMMIT:-origin/${DEFAULT_BRANCH}}^{commit}")"
@@ -98,7 +102,9 @@ jobs:
       # files at those paths, reproduce every commitment that night published
       # (fuzz.yml). The gate below then replays those inputs as tests. A target
       # that failed with no input to commit to (a timeout, a build failure, or
-      # commitments past retention) needs a later night where it passed.
+      # commitments past retention) needs a later night, at the commit being
+      # released, where it passed. Every attempt of a night counts: a re-run that
+      # passes doesn't hide a failed attempt.
       - name: Check every nightly failure is fixed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -108,29 +114,38 @@ jobs:
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
           runs="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow fuzz.yml --branch "${DEFAULT_BRANCH}" \
-            --status completed --limit 100 --json databaseId,event \
-            --jq '.[] | select(.event == "schedule" or .event == "workflow_dispatch") | .databaseId')"
+            --status completed --limit 100 --json databaseId,event,headSha \
+            --jq '.[] | select(.event == "schedule" or .event == "workflow_dispatch") | "\(.databaseId) \(.headSha)"')"
           if [ -z "${runs}" ]; then
             echo "No nightly has completed on ${DEFAULT_BRANCH} yet" | tee -a "${GITHUB_STEP_SUMMARY}"
             exit 0
           fi
-          passed_later=" " # targets that passed in a newer run than the one being looked at
+          passed_later=" " # targets that passed at SHA in a newer run than the one being looked at
           fixed=0
-          for run in ${runs}; do # newest first
-            jobs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}/jobs" --paginate \
-              --jq '.jobs[] | select(.name | startswith("Fuzz")) | "\(.name) \(.conclusion)"')"
+          while read -r run run_sha; do # newest first
+            # Every attempt's jobs, each target once per conclusion.
+            jobs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}/jobs?filter=all" --paginate \
+              --jq '.jobs[] | select(.name | startswith("Fuzz")) | "\(.name) \(.conclusion)"' < /dev/null | sort -u)"
+            # The artifacts the run still has (an expired one can't be read).
+            artifacts="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}/artifacts" --paginate \
+              --jq '.artifacts[] | select(.expired | not) | .name' < /dev/null)"
+            passed_here=" "
             while read -r target conclusion; do
               [ -n "${target}" ] || continue
               if [ "${conclusion}" = success ]; then
-                passed_later="${passed_later}${target} "
+                [ "${run_sha}" != "${SHA}" ] || passed_here="${passed_here}${target} "
                 continue
               fi
               dir="${RUNNER_TEMP}/commitments-${run}-${target}"
-              if [ "${conclusion}" != failure ] \
-                || ! gh run download "${run}" --repo "${GITHUB_REPOSITORY}" --name "fuzz-failure-commitments-${target}" --dir "${dir}" 2> /dev/null \
-                || [ ! -s "${dir}/commitments" ]; then
+              # Commitments that exist must be read: a failed download stops
+              # here, never reads as "no failing input".
+              if grep -qx "fuzz-failure-commitments-${target}" <<< "${artifacts}"; then
+                gh run download "${run}" --repo "${GITHUB_REPOSITORY}" --name "fuzz-failure-commitments-${target}" --dir "${dir}" < /dev/null \
+                  || fail "Nightly run ${run}: couldn't download ${target}'s commitments"
+              fi
+              if [ ! -s "${dir}/commitments" ]; then
                 [[ "${passed_later}" == *" ${target} "* ]] \
-                  || fail "Nightly run ${run}: ${target} ended ${conclusion} with no failing input to check a fix against, and hasn't passed since; run Fuzz by hand on ${DEFAULT_BRANCH} and release once it passes"
+                  || fail "Nightly run ${run}: ${target} ended ${conclusion} with no failing input to check a fix against, and no later nightly passed it at ${SHA}; run Fuzz by hand on ${DEFAULT_BRANCH} at ${SHA} and release once it passes"
                 continue
               fi
               record=".github/fuzz-fixes/${run}-${target}"
@@ -149,8 +164,10 @@ jobs:
               fixed=$((fixed + 1))
               echo "Nightly run ${run}: ${target} failed; ${SHA} carries the fix's inputs" | tee -a "${GITHUB_STEP_SUMMARY}"
             done <<< "${jobs}"
-          done
-          echo "Every nightly failure in the last $(wc -w <<< "${runs}") runs is fixed in ${SHA} (${fixed} fix records checked)" | tee -a "${GITHUB_STEP_SUMMARY}"
+            # A pass counts only for older runs, not this run's own attempts.
+            passed_later="${passed_later}${passed_here# }"
+          done <<< "${runs}"
+          echo "Every nightly failure in the last $(wc -l <<< "${runs}") runs is fixed in ${SHA} (${fixed} fix records checked)" | tee -a "${GITHUB_STEP_SUMMARY}"
 
   # Runs the repository's code, so it holds a read-only token. Its output goes to
   # a file, never the log: a failing fuzz input is a recipe against the
@@ -322,6 +339,13 @@ jobs:
           SHA: ${{ needs.check.outputs.sha }}
         run: |
           set -euo pipefail
+          # A re-run reuses the first attempt's check job without running it
+          # again, and a nightly may have failed since: a new Release run checks
+          # afresh.
+          if [ "${GITHUB_RUN_ATTEMPT}" != 1 ]; then
+            echo "::error::This is a re-run (attempt ${GITHUB_RUN_ATTEMPT}); start a new Release run instead"
+            exit 1
+          fi
           gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${VERSION}" -f sha="${SHA}" > /dev/null
           gh release create "${VERSION}" --repo "${GITHUB_REPOSITORY}" --draft --verify-tag \
             --title "${VERSION}" --generate-notes

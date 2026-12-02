@@ -334,10 +334,13 @@ that run.
 
 For a vulnerability: fix the bug and commit the inputs and the fix record in a private fork of a
 [draft security advisory](https://github.com/sunsofterp/kms-issuer/security/advisories/new). GitHub runs no
-CI in an advisory's private fork, so run `make test`, `make vulncheck` and golangci-lint locally
-(CONTRIBUTING) first. Then, together: merge the fix to `main`, run the Release workflow for that commit at once
-(no need to wait for a nightly; CONTRIBUTING, "Releasing"), and publish the advisory once the release is out.
-The fix is public from the merge; the release follows as soon as its gates pass and its build finishes.
+CI in an advisory's private fork, so run `make test`, `make vulncheck` and `make lint` locally
+(CONTRIBUTING) first. The advisory's own "Merge pull request(s)" button is not the way to `main`: `main`'s
+ruleset requires the checks, which can't run in the private fork (GitHub's docs don't say whether that merge
+honors rulesets; reports say the button is blocked). Then, together: push the fix as an ordinary pull request,
+merge it once its checks pass, run the Release workflow for that commit at once (no need to wait for a
+nightly; CONTRIBUTING, "Releasing"), and publish the advisory once the release is out. The fix is public
+from the pull request; the release follows as soon as its checks and gates pass and its build finishes.
 
 The key is `arn:aws:kms:us-east-1:169494030102:key/be621f52-cc46-4501-848c-94af6bd5a152`
 (`alias/kms-issuer-fuzz`), made by hand, with the key policy `.github/fuzz-key-policy.json`. Only the user

@@ -160,7 +160,7 @@ jobs:
       # input. The secret goes into the archive, in a fix record ready to commit
       # at .github/fuzz-fixes/<run>-<target> ("<path> <secret>" per input). The
       # fix commits the input and that record, and the Release gate checks that
-      # they reproduce every commitment of a failing latest nightly
+      # they reproduce every commitment of each failing nightly
       # (CONTRIBUTING, "Releasing").
       - name: Encrypt the output and failing input
         id: seal
@@ -269,17 +269,24 @@ jobs:
             exit 0
           fi
 
-          # The checkout's hooks are git's samples only: nothing from the
-          # artifacts may have landed there to run with this job's token.
-          if find .git/hooks -type f ! -name '*.sample' | grep -q .; then
-            echo "::error::Unexpected files in .git/hooks"
+          # Nothing from the artifacts may run with this job's token: the
+          # checkout's hooks are git's samples only (any other entry, of any
+          # type, links included), and no setting points git at a program.
+          if find .git/hooks -mindepth 1 ! \( -type f -name '*.sample' \) | grep -q .; then
+            echo "::error::Unexpected entries in .git/hooks"
+            exit 1
+          fi
+          if git config --local --get-regexp '^core\.(hookspath|fsmonitor|sshcommand|pager|editor)$|^(credential|diff|filter|merge)\.' | grep -q .; then
+            echo "::error::The checkout's git configuration names a program"
             exit 1
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # The default branch as it is now, not as this run started: inputs
-          # merged meanwhile aren't new.
-          git fetch -q --depth=1 origin "refs/heads/${BASE}:refs/remotes/origin/${BASE}"
+          # merged meanwhile aren't new. Forced (+): the checkout already holds
+          # the older one, and the shallow fetch can't show the new one
+          # descends from it.
+          git fetch -q --depth=1 origin "+refs/heads/${BASE}:refs/remotes/origin/${BASE}"
 
           # Validates every artifact file and stages the ones neither on the
           # branch checked out nor on the default branch; sets counts.

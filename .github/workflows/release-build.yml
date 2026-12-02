@@ -54,6 +54,18 @@ jobs:
           [ "$(jq -r .path <<< "${run}")" = ".github/workflows/release.yml" ] || fail "Run ${GATE_RUN} is not release.yml"
           [ "$(jq -r .event <<< "${run}")" = "workflow_dispatch" ] || fail "Run ${GATE_RUN} was not started by hand"
           [ "$(jq -r .head_branch <<< "${run}")" = "${DEFAULT_BRANCH}" ] || fail "Run ${GATE_RUN} did not run ${DEFAULT_BRANCH}'s release.yml"
+          # By commit, not name (a tag can be named like the branch): the
+          # release.yml that ran, and the commit being built, are both on the
+          # default branch.
+          branch_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${DEFAULT_BRANCH}" --jq .object.sha)"
+          on_branch() {
+            case "$(gh api "repos/${GITHUB_REPOSITORY}/compare/$1...${branch_sha}" --jq .status)" in
+              ahead | identical) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+          on_branch "$(jq -r .head_sha <<< "${run}")" || fail "Run ${GATE_RUN}'s release.yml is not from ${DEFAULT_BRANCH}"
+          on_branch "${GITHUB_SHA}" || fail "${GITHUB_SHA} is not on ${DEFAULT_BRANCH}"
           jobs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GATE_RUN}/jobs" --paginate --jq '.jobs[] | "\(.name) \(.conclusion)"')"
           grep -qx 'check success' <<< "${jobs}" || fail "Run ${GATE_RUN}'s check job did not pass"
           grep -qx 'gate success' <<< "${jobs}" || fail "Run ${GATE_RUN}'s gate job did not pass"
