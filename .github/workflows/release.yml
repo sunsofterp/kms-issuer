@@ -324,12 +324,18 @@ jobs:
           exit 1
 
   # A pass: the tag at the commit, a draft release, and the build at the tag.
+  #
+  # Only a deploy key may create a v* tag (CONTRIBUTING, "Repository rules"),
+  # and its private half is a secret of the "release" environment, which only
+  # the default branch may use: a tag pushed by hand, or by a workflow on any
+  # other branch, is refused.
   tag:
     needs: [check, gate]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    environment: release
     permissions:
-      contents: write # the tag and the draft
+      contents: write # the draft
       actions: write # start release-build.yml
     steps:
       - name: Tag, draft, and start the build
@@ -337,6 +343,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
           SHA: ${{ needs.check.outputs.sha }}
+          TAG_KEY: ${{ secrets.RELEASE_TAG_KEY }}
+          # GitHub's published host key (api.github.com/meta, ssh_keys).
+          KNOWN_HOST: github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
         run: |
           set -euo pipefail
           # A re-run reuses the first attempt's check job without running it
@@ -346,7 +355,20 @@ jobs:
             echo "::error::This is a re-run (attempt ${GITHUB_RUN_ATTEMPT}); start a new Release run instead"
             exit 1
           fi
-          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${VERSION}" -f sha="${SHA}" > /dev/null
+          if [ -z "${TAG_KEY}" ]; then
+            echo "::error::The release environment has no RELEASE_TAG_KEY secret (CONTRIBUTING, \"Repository rules\")"
+            exit 1
+          fi
+          ssh_dir="${RUNNER_TEMP}/ssh"
+          mkdir -m 700 "${ssh_dir}"
+          ( umask 077; printf '%s\n' "${TAG_KEY}" > "${ssh_dir}/key" )
+          printf '%s\n' "${KNOWN_HOST}" > "${ssh_dir}/known_hosts"
+          repo="${RUNNER_TEMP}/tag"
+          git init -q "${repo}"
+          git -C "${repo}" fetch -q --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" "${SHA}"
+          GIT_SSH_COMMAND="ssh -i ${ssh_dir}/key -o IdentitiesOnly=yes -o UserKnownHostsFile=${ssh_dir}/known_hosts -o StrictHostKeyChecking=yes" \
+            git -C "${repo}" push -q "git@github.com:${GITHUB_REPOSITORY}.git" "${SHA}:refs/tags/${VERSION}"
+          rm -rf "${ssh_dir}"
           gh release create "${VERSION}" --repo "${GITHUB_REPOSITORY}" --draft --verify-tag \
             --title "${VERSION}" --generate-notes
           gh workflow run release-build.yml --repo "${GITHUB_REPOSITORY}" --ref "${VERSION}" \
