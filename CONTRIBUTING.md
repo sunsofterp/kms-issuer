@@ -41,7 +41,7 @@ If you are adding a new file it should have a header like this:
 - [`go`](https://golang.org/)
 - [`kustomize`](https://kustomize.io/)
 - [`kind`](https://kind.sigs.k8s.io/) - for testing
-- [`golangci-lint`](https://golangci-lint.run/)
+- [`golangci-lint`](https://golangci-lint.run/) - `make lint` installs the Lint workflow's version
 - [`helm-docs`](https://github.com/norwoodj/helm-docs) - for generating Helm chart documentation
 - [`kubectl`](https://kubernetes.io/docs/tasks/tools/install-kubectl/)
 

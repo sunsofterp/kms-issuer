@@ -131,6 +131,17 @@ SETUP_ENVTEST_VERSION ?= v0.25.3
 HELM_DOCS_VERSION ?= v1.14.2
 GOVULNCHECK_VERSION ?= v1.10.0
 
+## golangci-lint is the release binary, as the Lint workflow uses, not built from
+## source: a build depends on the local Go. Each platform's archive is checked
+## against the SHA-256 pinned here (from the release's checksums file), and the
+## binary's name carries its version, so a version bump installs the new one.
+GOLANGCI_LINT_VERSION ?= v2.15.0
+GOLANGCI_LINT ?= $(LOCALBIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)
+GOLANGCI_LINT_SHA256_linux-amd64 = 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+GOLANGCI_LINT_SHA256_linux-arm64 = b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998
+GOLANGCI_LINT_SHA256_darwin-amd64 = 767b899a28285e88ded2823d5dcc4bc5ef681173eb2d80f029a7b17ee4ece3b8
+GOLANGCI_LINT_SHA256_darwin-arm64 = d1e409481a8ca846c4bc97e781eb5cb1bd5c23353a0b3977a1cbda1b1b6447d5
+
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
 $(KUSTOMIZE): $(LOCALBIN)
@@ -155,3 +166,26 @@ $(HELM_DOCS): $(LOCALBIN)
 govulncheck: $(GOVULNCHECK) ## Download govulncheck locally if necessary.
 $(GOVULNCHECK): $(LOCALBIN)
 	GOBIN=$(LOCALBIN) go install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
+
+.PHONY: golangci-lint
+golangci-lint: $(GOLANGCI_LINT) ## Download golangci-lint locally if necessary.
+$(GOLANGCI_LINT): $(LOCALBIN)
+	platform=$$(go env GOOS)-$$(go env GOARCH); \
+	case $$platform in \
+	  linux-amd64) sum=$(GOLANGCI_LINT_SHA256_linux-amd64) ;; \
+	  linux-arm64) sum=$(GOLANGCI_LINT_SHA256_linux-arm64) ;; \
+	  darwin-amd64) sum=$(GOLANGCI_LINT_SHA256_darwin-amd64) ;; \
+	  darwin-arm64) sum=$(GOLANGCI_LINT_SHA256_darwin-arm64) ;; \
+	  *) echo "no pinned golangci-lint checksum for $$platform" >&2; exit 1 ;; \
+	esac; \
+	name=golangci-lint-$(GOLANGCI_LINT_VERSION:v%=%)-$$platform; \
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	curl -sSfL --retry 3 -o "$$tmp/$$name.tar.gz" https://github.com/golangci/golangci-lint/releases/download/$(GOLANGCI_LINT_VERSION)/$$name.tar.gz; \
+	if command -v sha256sum > /dev/null; then sha=sha256sum; else sha="shasum -a 256"; fi; \
+	echo "$$sum  $$tmp/$$name.tar.gz" | $$sha -c -; \
+	tar -xzf "$$tmp/$$name.tar.gz" -C "$$tmp" "$$name/golangci-lint"; \
+	mv "$$tmp/$$name/golangci-lint" $@
+
+.PHONY: lint
+lint: golangci-lint ## Run golangci-lint, the Lint workflow's version.
+	$(GOLANGCI_LINT) run --timeout 2m

@@ -5,6 +5,10 @@
 Only the latest release is supported. Bugs in unreleased commits on `main` are not treated as
 vulnerabilities.
 
+The pre-commit hooks are outside this policy: they run on a contributor's machine, catch mistakes early,
+and build nothing that is released. Every check that guards a release runs again in the GitHub workflows,
+and those are in scope.
+
 ## Reporting a Vulnerability
 
 Please report security issues privately through GitHub's
