@@ -1,0 +1,10 @@
+go test fuzz v1
+string("0")
+string("A")
+string("::%\a\a\ax!201117'")
+string("\x99")
+bool(false)
+bool(false)
+int64(2591984)
+string("0")
+int64(8789)
