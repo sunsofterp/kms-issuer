@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("3\x89\xfa\xcbs\xd3N")
+[]byte("7")
+byte('\x0e')
+[]byte("0")
+bool(true)
