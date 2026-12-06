@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("")
+[]byte("~\x06\x030000000000000\xd900000\x86\x1aA0000://000000000@[::0000]")
+byte('t')
+[]byte("0")
+bool(false)
