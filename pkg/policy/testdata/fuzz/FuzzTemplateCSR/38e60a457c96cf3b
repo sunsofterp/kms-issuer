@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("")
+[]byte("0&\x82\xff000.other.internAl\x82\x100.other.internAl")
+byte('\x00')
+[]byte("1")
+bool(false)
