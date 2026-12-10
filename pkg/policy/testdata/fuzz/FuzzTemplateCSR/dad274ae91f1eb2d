@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("=\x05qsPR\xe08,")
+[]byte("=\x05qsPR\xe08,0000\"\"\"\"00000")
+byte(' ')
+[]byte("0")
+bool(false)
