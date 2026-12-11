@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("_\xe6#\x7f!\xff!\x12a.8paecBn%ernal")
+[]byte("0\x1axample.inte+nal\n\x00\x00\x01")
+byte('\x0e')
+[]byte("0")
+bool(false)

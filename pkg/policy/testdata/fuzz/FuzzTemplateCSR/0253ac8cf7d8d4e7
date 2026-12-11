@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("\x85")
+[]byte("\x85\x14\x82\x12000000000000000000")
+byte('\x01')
+[]byte("")
+bool(false)
