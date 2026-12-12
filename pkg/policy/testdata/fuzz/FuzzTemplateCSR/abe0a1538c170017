@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("\x9f\xcf[")
+[]byte("\x9f\xcf[\xff\xff\xff")
+byte('f')
+[]byte("")
+bool(false)
