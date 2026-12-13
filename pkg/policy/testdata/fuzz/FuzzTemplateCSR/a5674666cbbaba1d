@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("pʟ{\xfe\xc5")
+[]byte("pʟ{\xfe\xc5˺Ď000\xaf\xaf\xaf\xaf\x8e0Ď0")
+byte('b')
+[]byte("")
+bool(true)
