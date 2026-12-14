@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("\xf7")
+[]byte("\xf700\x120000000000\x860000000\x86\x1a00000\x80                    ")
+byte(',')
+[]byte("")
+bool(true)
