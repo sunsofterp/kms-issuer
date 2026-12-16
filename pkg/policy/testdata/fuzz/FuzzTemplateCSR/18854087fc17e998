@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("O\xeb\xb0X\xa700 \x06\x03")
+[]byte("O\xeb\xb0X\xa70")
+byte('\x14')
+[]byte("")
+bool(false)

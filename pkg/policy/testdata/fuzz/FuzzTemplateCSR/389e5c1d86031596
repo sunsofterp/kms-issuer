@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("\xbdP\x83\xeb\x9aY̷")
+[]byte("01")
+byte('\x02')
+[]byte("0")
+bool(false)
