@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("~\xe2\x1e\xdex%")
+[]byte("~\xe2\x1e\xdex%00000000000000000\x000\x000\x000000\x7f00000000000000000")
+byte('\x00')
+[]byte("")
+bool(true)
