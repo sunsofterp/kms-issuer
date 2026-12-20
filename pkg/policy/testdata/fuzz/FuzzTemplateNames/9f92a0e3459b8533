@@ -1,0 +1,10 @@
+go test fuzz v1
+string("c")
+string("0")
+string("::%b1\xaa:A9")
+string("0\xbc)\x89y\xc32")
+bool(true)
+bool(true)
+int64(2591923)
+string("Zs\xf3\xb7c39\xfb<\xe6\x01\xf8\x92j\x9ewe@\x1e\xc0\xa9\xb6\x85|0")
+int64(8901)

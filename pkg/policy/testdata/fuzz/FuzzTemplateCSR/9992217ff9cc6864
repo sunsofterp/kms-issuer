@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("Z\xa2\xa4aW")
+[]byte("Z\xa2\xa4aWֹ00")
+byte('\f')
+[]byte("0")
+bool(false)

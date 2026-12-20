@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("\xc7\xfc\xef\xfc")
+[]byte("\xc7\xfc\xef\xfca.example.lnt|rnai")
+byte('\x02')
+[]byte("")
+bool(true)
