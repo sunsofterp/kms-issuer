@@ -1,0 +1,10 @@
+go test fuzz v1
+string("a.example.internal")
+string("a.example.internal")
+string("0")
+string("0Ψ\xfe")
+bool(false)
+bool(true)
+int64(2592000)
+string("0")
+int64(8760)

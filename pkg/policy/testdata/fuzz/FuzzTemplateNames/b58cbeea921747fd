@@ -1,0 +1,10 @@
+go test fuzz v1
+string("000000000000000000")
+string("0000000000000")
+string("\xad\xa2\xad\xc7\xe6\x01\x1c}e\xe1\x99Wk\x0fn\xfa\xa8XtSI\xfb\t\xce'+\xc1\xb7m")
+string("   000")
+bool(true)
+bool(true)
+int64(2592084)
+string("'")
+int64(2)

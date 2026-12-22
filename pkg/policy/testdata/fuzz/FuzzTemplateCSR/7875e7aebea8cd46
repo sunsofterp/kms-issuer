@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("Կڈ\x82\x05")
+[]byte("0\x14\x82\x120 0000000000000000")
+byte('\x00')
+[]byte("0")
+bool(false)
