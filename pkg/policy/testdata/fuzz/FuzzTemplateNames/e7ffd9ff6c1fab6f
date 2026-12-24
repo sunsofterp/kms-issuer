@@ -1,0 +1,10 @@
+go test fuzz v1
+string("\xbc")
+string("0")
+string("::%#\xaaXCc$")
+string("\xb0")
+bool(true)
+bool(false)
+int64(2591908)
+string("\x9a")
+int64(8950)
