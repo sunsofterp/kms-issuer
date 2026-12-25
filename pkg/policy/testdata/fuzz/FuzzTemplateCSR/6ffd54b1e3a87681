@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("!\x8a\xedÊ\xf1")
+[]byte("000\x12000000000000000000\x86\x1a000\b\b\b\b\b7\b\b000000%X000000000000000")
+byte('ò')
+[]byte("")
+bool(false)
