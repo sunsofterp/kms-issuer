@@ -1,0 +1,10 @@
+go test fuzz v1
+string("aaaaaaaaaaaaaaaaaaaaa\x02\x02\x02\x02aaaaaaaaaaaaaaaaaaaaaaaaaaa.example.internal")
+string("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.internal")
+string("")
+string("")
+bool(false)
+bool(true)
+int64(2592000)
+string("1")
+int64(8760)

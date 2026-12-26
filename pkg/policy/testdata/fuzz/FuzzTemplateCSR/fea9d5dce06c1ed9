@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("\U00037df7\xb7\xb7\xb7\xb7\xb5\x9b-1\xa8~V<vM\xac\x9a\xb2\x8f\xbf\xa0n\x19K\xfb0")
+[]byte("0")
+byte('\x1a')
+[]byte("0")
+bool(true)
