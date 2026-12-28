@@ -1,0 +1,10 @@
+go test fuzz v1
+string("0")
+string("0.EXAmple.InternAl,1.EXAmple.InternAl,other.internAl,eXAmple.internAl")
+string("0")
+string("")
+bool(true)
+bool(false)
+int64(2591920)
+string("0")
+int64(8760)

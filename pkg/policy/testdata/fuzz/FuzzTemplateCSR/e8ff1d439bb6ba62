@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("0")
+[]byte("l\x19\x980")
+byte('\b')
+[]byte("0")
+bool(false)
