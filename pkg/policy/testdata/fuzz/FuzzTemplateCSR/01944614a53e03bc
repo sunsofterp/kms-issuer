@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("VfVA\xedfV\x1e\xc0]\r\x8d1\a\xd1m\xcadNy\xf0\x13\xe5SU<\xc2\xc6")
+[]byte("VfVA\xedfV\x1e\xc0]\r\x8d1\a\xd1m\xcadNy\xf0\x13")
+byte(' ')
+[]byte("0")
+bool(false)

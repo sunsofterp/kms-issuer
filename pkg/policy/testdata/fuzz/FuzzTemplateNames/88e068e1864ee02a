@@ -1,0 +1,10 @@
+go test fuzz v1
+string("\x1c")
+string("0")
+string("")
+string("//!@\xa3/ c ")
+bool(false)
+bool(false)
+int64(2592008)
+string("0")
+int64(8814)
