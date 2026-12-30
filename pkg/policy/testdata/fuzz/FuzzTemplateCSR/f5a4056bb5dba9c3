@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("qt9\x12a1212bZ7171c8772Z89\x86\x1ahZxas1")
+[]byte("qt9\x12a1212bZ7171c8772Z89\x86\x1ahZxas1\"90X8x9Yp0xC8!xABbB!")
+byte('\b')
+[]byte("0")
+bool(false)

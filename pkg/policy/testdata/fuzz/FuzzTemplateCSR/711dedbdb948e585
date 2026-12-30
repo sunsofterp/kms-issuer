@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("=")
+[]byte("=\x14\x82\x120000ە00000\xc400000000")
+byte('\x14')
+[]byte("")
+bool(true)

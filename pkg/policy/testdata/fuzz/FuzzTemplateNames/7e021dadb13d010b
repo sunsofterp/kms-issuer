@@ -1,0 +1,10 @@
+go test fuzz v1
+string("0")
+string(" ")
+string("::%\xaa\xaa\xaa\xaa\xaar")
+string("$\x88-e\xa4\xd5$0")
+bool(true)
+bool(false)
+int64(2591903)
+string("\xf6")
+int64(8950)
