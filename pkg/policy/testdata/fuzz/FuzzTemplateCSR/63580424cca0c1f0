@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("0\x1d1\x190\x19\x06\x03U\x04\x03\x13\x127279ALB20701a701a0")
+[]byte("0\x1d1\x190\x19\x06\x03U\x04\x03\x13\x127279ALB20")
+byte('&')
+[]byte("0")
+bool(false)
