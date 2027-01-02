@@ -1,0 +1,10 @@
+go test fuzz v1
+string("\x01")
+string("0")
+string("8")
+string("000000000 00")
+bool(false)
+bool(true)
+int64(7862401)
+string("Y")
+int64(8841)
